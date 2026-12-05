@@ -18,6 +18,7 @@ from .http_types import (
     EmbeddingUsage,
     Model,
     ModelList,
+    UsageResponse,
     OrchestratorResponse,
     RagQueryResponse,
     RagSource,
@@ -56,6 +57,28 @@ class MockHttpClient:
         self._chat_response = chat_response
         self._models = models or ["mock-model"]
         self._embeddings = embeddings or [[0.1, 0.2, 0.3]]
+
+    def close(self) -> None:
+        """Nothing to close; here so the mock replaces ``HttpClient`` in a
+        ``with`` statement or a ``close()`` call too."""
+
+    def __enter__(self) -> MockHttpClient:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def get_usage(self) -> UsageResponse:
+        """Return a mocked usage report: a Pro account that has sent no request."""
+        return UsageResponse(
+            plan="pro",
+            period_start="2026-01-01T00:00:00Z",
+            period_end="2026-02-01T00:00:00Z",
+            used=0,
+            limit=10_000,
+            remaining=10_000,
+            daily_reset_at="2026-01-02T00:00:00Z",
+        )
 
     def list_models(self) -> ModelList:
         """Return mocked model list.

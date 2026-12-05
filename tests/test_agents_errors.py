@@ -112,6 +112,7 @@ def test_memory_and_workflows_http_errors_are_wauldo_errors(base_url):
     [
         "invalid_preset",
         "invalid_agent_config",
+        "input_too_large",
         "rate_limited",
         "timeout",
         "model_unavailable",

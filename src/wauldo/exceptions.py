@@ -2,6 +2,7 @@
 Custom exceptions for Wauldo SDK.
 """
 
+import json
 import urllib.error
 from typing import Any, Optional
 
@@ -35,8 +36,7 @@ class ServerError(WauldoError):
 
 
 class HttpError(ServerError, urllib.error.HTTPError):
-    """An HTTP error status (4xx/5xx) from the agents, tasks, memory or
-    workflows API (``AgentsClient``, ``MemoryClient``, ``WorkflowsClient``).
+    """An HTTP error status (4xx/5xx) from the Wauldo HTTP API clients.
 
     A :class:`ServerError`, so ``except WauldoError`` catches it with the
     SDK's other errors, and a ``urllib.error.HTTPError`` (what these clients
@@ -61,12 +61,115 @@ class HttpError(ServerError, urllib.error.HTTPError):
         return urllib.error.HTTPError.__str__(self)
 
 
+class RateLimitError(HttpError):
+    """An HTTP 429 with retry and quota metadata from the server.
+
+    ``retry_after`` is seconds, ``limit`` and ``remaining`` are request
+    counts, and ``reset_at`` is a Unix timestamp when the server provides it.
+    Any field is ``None`` when that response did not include the information.
+    """
+
+    def __init__(self, url: str, reason: str, headers: Any, body: str):
+        super().__init__(url, 429, reason, headers, body)
+        details = _rate_limit_details(body)
+        self.retry_after = _header_number(headers, "Retry-After")
+        if self.retry_after is None:
+            self.retry_after = details.get("retry_after_seconds", details.get("retry_after"))
+        if self.retry_after is None:
+            self.retry_after = _header_number(headers, "RateLimit-Reset")
+        self.limit = _header_number(headers, "RateLimit-Limit")
+        if self.limit is None:
+            self.limit = _header_number(headers, "X-RateLimit-Limit")
+        if self.limit is None:
+            self.limit = details.get("limit")
+        self.remaining = _header_number(headers, "RateLimit-Remaining")
+        if self.remaining is None:
+            self.remaining = _header_number(headers, "X-RateLimit-Remaining")
+        if self.remaining is None:
+            self.remaining = details.get("remaining")
+        if self.remaining is None and self.limit is not None and details.get("current") is not None:
+            self.remaining = max(0, self.limit - details["current"])
+        self.reset_at = _header_number(headers, "X-RateLimit-Reset")
+        if self.reset_at is None:
+            self.reset_at = details.get("reset_at_unix", details.get("reset_at"))
+
+
+def _header_number(headers: Any, name: str) -> Optional[float]:
+    if headers is None:
+        return None
+    value = headers.get(name)
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _rate_limit_details(body: str) -> dict[str, float]:
+    import json
+
+    try:
+        error = json.loads(body).get("error", {})
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    nested = error.get("details", {}) if isinstance(error, dict) else {}
+    if not isinstance(nested, dict):
+        nested = {}
+    values = {
+        "limit": nested.get("limit"),
+        "remaining": nested.get("remaining"),
+        "current": nested.get("current"),
+        "reset_at": nested.get("reset_at"),
+        "reset_at_unix": nested.get("reset_at_unix"),
+        "retry_after": error.get("retry_after") if isinstance(error, dict) else None,
+        "retry_after_seconds": nested.get("retry_after_seconds"),
+    }
+    return {
+        key: float(value)
+        for key, value in values.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    }
+
+
+def http_error_from_response(url: str, status: int, reason: str, headers: Any, body: str) -> HttpError:
+    """Return a typed 429 while keeping other HTTP error behavior unchanged."""
+    if status == 429:
+        return RateLimitError(url, reason, headers, body)
+    return HttpError(url, status, reason, headers, body)
+
+
+def http_client_error_from_response(
+    url: str, status: int, reason: str, headers: Any, body: str
+) -> ServerError:
+    """Keep HttpClient's legacy ServerError message, with typed 429 metadata."""
+    if status == 429:
+        return http_error_from_response(url, status, reason, headers, body)
+    try:
+        payload = json.loads(body)
+        details = payload.get("error", {}) if isinstance(payload, dict) else {}
+        message = details.get("message", body) if isinstance(details, dict) else body
+    except (TypeError, ValueError):
+        message = body
+    return ServerError(f"HTTP {status}: {message}", code=status)
+
+
 class ValidationError(WauldoError):
     """Raised when input validation fails."""
 
     def __init__(self, message: str, field: Optional[str] = None):
         super().__init__(message, code=-32602)
         self.field = field
+
+
+class UnsupportedOperationError(ServerError):
+    """Raised when an operation is outside the authenticated plan's API surface.
+
+    A ``ServerError`` with code 403, as the TypeScript and Rust SDKs raise for the same
+    refusal: ``except ServerError`` catches it in all three.
+    """
+
+    def __init__(self, message: str):
+        super().__init__(message, code=403)
 
 
 class AgentTimeoutError(WauldoError):

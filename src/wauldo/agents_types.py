@@ -41,7 +41,8 @@ class Verdict(str):
     BLOCK = "BLOCK"
     CONFLICT = "CONFLICT"
     UNVERIFIED = "UNVERIFIED"
-    #: The answer was too short or empty to extract a claim to verify.
+    #: The answer states nothing that can be checked: empty, only greetings,
+    #: opinions or code, or a statement that the sources do not cover the question.
     INSUFFICIENT_CLAIMS = "INSUFFICIENT_CLAIMS"
 
 

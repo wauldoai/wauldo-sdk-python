@@ -484,3 +484,25 @@ def test_unknown_response_shape_marks_error():
         )
     assert resp.wauldo is not None
     assert "unexpected upstream shape" in (resp.wauldo.error or "")
+
+
+def test_message_and_support_check_warning_are_read():
+    """`message` says why the verdict is not SAFE; `support_check_warning`
+    says the check that the prompt states each claim did not run on all of
+    them. Both are absent from older server responses."""
+    payload = {
+        "verdict": "UNCERTAIN",
+        "message": "1 of the 4 checked claims in this answer is not supported by the prompt.",
+        "support_check_warning": "support check not run",
+        "support_score": 0.75,
+        "halluc_rate": 0.25,
+        "claims_count": 4,
+    }
+    fc = WauldoFactCheck.from_response(payload, "lexical")
+    assert fc.verdict == "UNCERTAIN"
+    assert fc.message == payload["message"]
+    assert fc.support_check_warning == "support check not run"
+
+    older = WauldoFactCheck.from_response({"verdict": "SAFE", "support_score": 1.0}, "lexical")
+    assert older.message is None
+    assert older.support_check_warning is None

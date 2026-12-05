@@ -3,9 +3,10 @@ Wauldo client implementations.
 """
 
 import json
-from typing import cast, Any, Dict, List, Literal, Optional
+import warnings
+from typing import cast, Any, Dict, List, Literal, NoReturn, Optional
 
-from .exceptions import AgentConnectionError, ValidationError
+from .exceptions import AgentConnectionError, ToolNotFoundError, ValidationError
 from .models import (
     Chunk,
     ChunkResult,
@@ -63,6 +64,17 @@ def _parse_retrieval_results(raw: str) -> list[Chunk]:
     return []
 
 
+def _reason_unavailable() -> NoReturn:
+    """``reason()`` names a tool the MCP server does not have: say so, never call it."""
+    warnings.warn(
+        "reason() is deprecated and will be removed in the next major version: the MCP "
+        "server has no reasoning tool. Ask a model through HttpClient.chat() instead.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    raise ToolNotFoundError("reason_tree_of_thought")
+
+
 class AgentClient:
     """
     Synchronous client for Wauldo MCP Server.
@@ -70,8 +82,8 @@ class AgentClient:
     Example:
         ```python
         with AgentClient() as client:
-            result = client.reason("How to optimize this algorithm?")
-            print(result.solution)
+            result = client.extract_concepts("How to optimize this algorithm?")
+            print(result.concepts)
         ```
     """
 
@@ -162,23 +174,21 @@ class AgentClient:
         """
         Perform Tree-of-Thought reasoning on a problem.
 
+        .. deprecated:: 0.24.0
+            The MCP server has no ``reason_tree_of_thought`` tool, so this
+            method has never returned a result. It now raises
+            :class:`ToolNotFoundError` without calling the server, and will
+            be removed in the next major version. Ask a model through
+            :class:`HttpClient` (``chat``) instead.
+
         Args:
             problem: The problem or question to reason about
             depth: Depth of the thought tree (1-10)
             branches: Number of branches at each level (1-10)
 
-        Returns:
-            ReasoningResult with solution and thought tree
-
-        Example:
-            ```python
-            result = client.reason(
-                "What's the best sorting algorithm for nearly sorted data?",
-                depth=4,
-                branches=3
-            )
-            print(result.solution)
-            ```
+        Raises:
+            ValidationError: if an argument is out of range.
+            ToolNotFoundError: always, once the arguments are valid.
         """
         if not problem.strip():
             raise ValidationError("Problem cannot be empty", field="problem")
@@ -187,11 +197,7 @@ class AgentClient:
         if not 1 <= branches <= 10:
             raise ValidationError("Branches must be between 1 and 10", field="branches")
 
-        content = self.call_tool(
-            "reason_tree_of_thought",
-            {"problem": problem, "depth": depth, "branches": branches},
-        )
-        return ReasoningResult.from_content(content, problem, depth, branches)
+        _reason_unavailable()
 
     # Concept extraction
     def extract_concepts(
@@ -409,8 +415,8 @@ class AsyncAgentClient:
     Example:
         ```python
         async with AsyncAgentClient() as client:
-            result = await client.reason("How to optimize this algorithm?")
-            print(result.solution)
+            result = await client.extract_concepts("How to optimize this algorithm?")
+            print(result.concepts)
         ```
     """
 
@@ -484,7 +490,11 @@ class AsyncAgentClient:
         depth: int = 3,
         branches: int = 3,
     ) -> ReasoningResult:
-        """Perform Tree-of-Thought reasoning on a problem."""
+        """Perform Tree-of-Thought reasoning on a problem.
+
+        .. deprecated:: 0.24.0
+            Raises :class:`ToolNotFoundError`: see :meth:`AgentClient.reason`.
+        """
         if not problem.strip():
             raise ValidationError("Problem cannot be empty", field="problem")
         if not 1 <= depth <= 10:
@@ -492,11 +502,7 @@ class AsyncAgentClient:
         if not 1 <= branches <= 10:
             raise ValidationError("Branches must be between 1 and 10", field="branches")
 
-        content = await self.call_tool(
-            "reason_tree_of_thought",
-            {"problem": problem, "depth": depth, "branches": branches},
-        )
-        return ReasoningResult.from_content(content, problem, depth, branches)
+        _reason_unavailable()
 
     # Concept extraction
     async def extract_concepts(

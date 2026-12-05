@@ -20,7 +20,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
 
-from .exceptions import HttpError
+from ._auth import may_forward_tenant
+from .exceptions import HttpError, http_error_from_response
 
 #: Max bytes the client will accept from a single response. Protects against
 #: hostile or misbehaving servers that try to stream gigabytes.
@@ -66,7 +67,7 @@ class MemoryClient:
         h: Dict[str, str] = {"Content-Type": "application/json"}
         if self.api_key:
             h["Authorization"] = f"Bearer {self.api_key}"
-        if self.tenant:
+        if may_forward_tenant(self.api_key, self.tenant):
             h["x-rapidapi-user"] = self.tenant
         return h
 
@@ -92,7 +93,7 @@ class MemoryClient:
                 return json.loads(raw.decode("utf-8")) if raw else None
         except urllib.error.HTTPError as e:
             body_text = e.read(MAX_RESPONSE_SIZE).decode("utf-8", errors="replace")
-            raise HttpError(e.url, e.code, e.reason, e.headers, body_text) from None
+            raise http_error_from_response(e.url, e.code, e.reason, e.headers, body_text) from None
 
     # ── CRUD ─────────────────────────────────────────────────────────
 

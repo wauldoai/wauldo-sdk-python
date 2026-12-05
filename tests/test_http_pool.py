@@ -6,7 +6,10 @@ answers every request with the path it was asked for.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import copy
+import gc
 import json
 import os
 import pickle
@@ -129,6 +132,42 @@ def transport() -> Iterator[HttpTransport]:
 
 def _path(body: bytes) -> str:
     return str(json.loads(body)["path"])
+
+
+def test_http_pool_max_retries_zero_still_sends_once(server: _Server) -> None:
+    # max_retries counts attempts: 0 used to send nothing and fail every call.
+    t = HttpTransport(
+        timeout=5,
+        max_retries=0,
+        retry_backoff=0.01,
+        headers_fn=lambda: {"Content-Type": "application/json"},
+    )
+    try:
+        assert _path(t.execute("GET", server.url("/v1/tasks/once"))) == "/v1/tasks/once"
+    finally:
+        t._pool.close()
+    assert server.sent() == [("GET", "/v1/tasks/once")]
+
+
+def test_http_pool_async_max_retries_zero_still_sends_once(server: _Server) -> None:
+    # Same rule for the async transport: max_retries=0 used to send nothing.
+    pytest.importorskip("aiohttp")
+    from wauldo.async_transport import AsyncHttpTransport
+
+    async def go() -> bytes:
+        t = AsyncHttpTransport(
+            timeout=5,
+            max_retries=0,
+            retry_backoff=0.01,
+            headers_fn=lambda: {"Content-Type": "application/json"},
+        )
+        try:
+            return await t.execute("GET", server.url("/v1/tasks/async-once"))
+        finally:
+            await t.close()
+
+    assert _path(asyncio.run(go())) == "/v1/tasks/async-once"
+    assert server.sent() == [("GET", "/v1/tasks/async-once")]
 
 
 def test_http_pool_ten_gets_use_one_connection(server: _Server, transport: HttpTransport) -> None:
@@ -286,3 +325,146 @@ def test_http_pool_client_copy_and_pickle_get_empty_pool(server: _Server) -> Non
         assert clone._pool is not agents._pool
         clone.get_task("t1")
     agents._pool.close()
+
+
+# ── Releasing the pool, and retries over a kept connection ──────────────────
+
+
+def _forget(make: Callable[[], Any], call: Callable[[Any], Any]) -> None:
+    """Make a client, call it once (an error is swallowed), drop every reference."""
+    client = make()
+    with contextlib.suppress(WauldoError):
+        call(client)
+
+
+@pytest.mark.parametrize("path", ["/v1/tasks/t1", "/missing", "/v1/tasks/busy"])
+def test_http_pool_dropped_agents_client_closes_its_connection_without_gc(
+    server: _Server, path: str,
+) -> None:
+    server.routes["/missing"] = [_json(404, {"error": {"message": "no such task"}})]
+    busy = (503, {"Retry-After": "0"}, b'{"error": "busy"}')
+    server.routes["/v1/tasks/busy"] = [busy, _json(200, {"task_id": "busy", "status": "running"})]
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        _forget(
+            lambda: AgentsClient(base_url=server.url(), timeout=5, retry_backoff_sec=0.01),
+            lambda c: c._request("GET", path),
+        )
+        # Reference counting alone releases it, after a success, an error or
+        # a retry: nothing in the request path keeps the client alive.
+        assert server.closed.wait(5), "connection still open after the client was dropped"
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+
+def test_http_pool_transport_dropped_after_a_retry_closes_without_gc(server: _Server) -> None:
+    server.routes["/r"] = [(503, {}, b"busy"), _json(200, {"path": "/r"})]
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        _forget(
+            lambda: HttpTransport(timeout=5, max_retries=3, retry_backoff=0.01, headers_fn=dict),
+            lambda t: t.execute("GET", server.url("/r")),
+        )
+        # The retried error is not kept in the frame: its traceback holds the
+        # frame, a cycle that would keep the transport's pool open.
+        assert server.closed.wait(5), "connection still open after the transport was dropped"
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+
+def test_http_pool_http_client_copies_are_independent(server: _Server) -> None:
+    from wauldo.http_client import HttpClient
+
+    original = HttpClient(base_url=server.url(), api_key="KEY-A", max_retries=1)
+    original._request("GET", "/a")
+    # Round-trip of an object this test just built: no untrusted pickle data.
+    copies = [copy.deepcopy(original), pickle.loads(pickle.dumps(original))]
+    for clone, key in zip(copies, ("KEY-B", "KEY-C")):
+        clone.api_key = key
+    original.close()
+    del original
+    gc.collect()
+    for clone, key in zip(copies, ("KEY-B", "KEY-C")):
+        clone._request("GET", "/b")
+        # The copy sends its own key, and outlives the original.
+        assert server.requests[-1][2]["Authorization"] == f"Bearer {key}"
+        clone.close()
+
+
+def test_http_pool_close_and_with_statement_close_the_connections(server: _Server) -> None:
+    from wauldo.http_client import HttpClient
+
+    with HttpClient(base_url=server.url(), max_retries=1) as client:
+        client._request("GET", "/a")
+    assert server.closed.wait(5)
+
+    server.closed.clear()
+    with AgentsClient(base_url=server.url(), timeout=5) as agents:
+        agents.get_task("t1")
+    assert server.closed.wait(5)
+
+    agents.get_task("t1")  # still usable after close(), and pooling again:
+    agents.get_task("t1")  # the second call reuses the third connection
+    assert server.connections == 3
+    agents.close()
+
+
+def test_http_pool_retry_after_503_reuses_the_connection(server: _Server) -> None:
+    busy = (503, {"Retry-After": "0"}, b'{"error": "busy"}')
+    done = _json(200, {"task_id": "t1", "status": "completed"})
+    server.routes["/v1/tasks/t1"] = [busy, busy, done]
+    agents = AgentsClient(base_url=server.url(), timeout=5, retry_backoff_sec=0.01)
+
+    assert agents.get_task("t1").status == "completed"
+    assert server.sent() == [("GET", "/v1/tasks/t1")] * 3
+    assert server.connections == 1
+    agents.close()
+
+
+def test_http_pool_transport_retry_after_503_reuses_the_connection(
+    server: _Server, transport: HttpTransport,
+) -> None:
+    server.routes["/r"] = [(503, {}, b"busy"), _json(200, {"path": "/r"})]
+
+    assert _path(transport.execute("GET", server.url("/r"))) == "/r"
+    assert server.connections == 1
+
+
+@pytest.mark.parametrize(
+    ("size", "connections"), [(http_pool.DRAIN_LIMIT, 1), (http_pool.DRAIN_LIMIT + 1, 2)],
+)
+def test_http_pool_retry_drains_only_a_small_error_body(
+    server: _Server, transport: HttpTransport, size: int, connections: int,
+) -> None:
+    server.routes["/r"] = [(503, {}, b"x" * size), _json(200, {"path": "/r"})]
+
+    assert _path(transport.execute("GET", server.url("/r"))) == "/r"
+    # Read to the end, the failed attempt's connection serves the retry; a
+    # larger body is not read, and its connection is closed instead.
+    assert server.connections == connections
+
+
+def test_http_pool_drain_never_raises() -> None:
+    class _Broken:
+        headers = None
+        fp = None
+
+        def read(self, *_args: object) -> bytes:
+            raise AssertionError("read without a body")
+
+        def close(self) -> None:
+            raise OSError("already closed")
+
+    http_pool.drain(_Broken())  # type: ignore[arg-type]
+
+
+def test_mock_client_closes_like_http_client() -> None:
+    from wauldo.mock_client import MockHttpClient
+
+    with MockHttpClient() as mock:
+        assert mock.list_models().data
+    mock.close()

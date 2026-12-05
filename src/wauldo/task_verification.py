@@ -119,8 +119,8 @@ class TaskVerification:
 
     .. note::
         ``support_score`` is the public name for the same numeric value
-        the wire protocol calls ``trust_score`` (0-1 fraction of claims
-        supported by the sources). Both attributes are populated and
+        the wire protocol calls ``trust_score`` (0-1, rising with the share
+        of claims supported by the sources). Both attributes are populated and
         always equal — ``trust_score`` is kept for backward compatibility
         with code written before the 2026-04-17 reframe and the JSON
         wire field is unchanged.
@@ -132,6 +132,8 @@ class TaskVerification:
     trust_score: float
     verification_source: str
     claims: List[TaskClaim] = field(default_factory=list)
+    # Always 0: kept for compatibility; the verification never starts a new
+    # run of the agent.
     verification_retries: int = 0
     message: Optional[str] = None
     sources_cited: List[int] = field(default_factory=list)
@@ -148,7 +150,13 @@ class TaskVerification:
 
     @property
     def support_score(self) -> float:
-        """Fraction of claims supported by the sources (0-1).
+        """Support score, from 0 to 1.
+
+        It rises with the share of the answer's claims that the sources
+        support: 0 when they support none, up to 1 when they support all.
+        Depending on the verification path it is that share or a stricter
+        function of it, and it is capped when the verdict is downgraded:
+        read it with the verdict, not as a ratio.
 
         Alias for :attr:`trust_score`. The wire format keeps
         ``trust_score`` for backward compatibility; new code should

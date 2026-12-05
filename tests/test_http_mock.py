@@ -298,3 +298,58 @@ def test_raise_for_stream_error_ignores_falsy_error_field() -> None:
 
     for parsed in ({"error": None}, {"error": False}, {"error": {}}, {"error": ""}, {"error": 0}):
         raise_for_stream_error(parsed)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# Retry-After: a quota window is raised at once, a short pause is waited for
+# ---------------------------------------------------------------------------
+
+
+def _rate_limited(retry_after: str):
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    headers = Message()
+    headers["Retry-After"] = retry_after
+    return HTTPError(
+        url="http://fake:3000/v1/models",
+        code=429,
+        msg="Too Many Requests",
+        hdrs=headers,
+        fp=BytesIO(b'{"error":{"message":"daily quota"}}'),
+    )
+
+
+@patch("wauldo.http_transport.time.sleep")
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_retry_after_beyond_30s_raises_the_429_at_once(
+    mock_urlopen: MagicMock, mock_sleep: MagicMock
+) -> None:
+    from wauldo.exceptions import RateLimitError
+
+    mock_urlopen.side_effect = _rate_limited("3600")
+    client = HttpClient(base_url="http://fake:3000", max_retries=3)
+
+    with pytest.raises(RateLimitError) as info:
+        client.list_models()
+
+    assert info.value.retry_after == 3600
+    assert mock_urlopen.call_count == 1
+    mock_sleep.assert_not_called()
+
+
+@patch("wauldo.http_transport.time.sleep")
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_short_retry_after_is_waited_for_then_retried(
+    mock_urlopen: MagicMock, mock_sleep: MagicMock
+) -> None:
+    mock_urlopen.side_effect = [
+        _rate_limited("2"),
+        _mock_urlopen_response({"object": "list", "data": []}),
+    ]
+    client = HttpClient(base_url="http://fake:3000", max_retries=3)
+
+    client.list_models()
+
+    assert mock_urlopen.call_count == 2
+    mock_sleep.assert_called_once_with(2.0)

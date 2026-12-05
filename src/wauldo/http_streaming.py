@@ -10,7 +10,7 @@ from typing import Optional
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from .exceptions import AgentConnectionError, ServerError
+from .exceptions import AgentConnectionError, ServerError, http_error_from_response
 
 logger = logging.getLogger("wauldo")
 
@@ -36,7 +36,8 @@ def stream_chat_sse(
     try:
         resp = urlopen(http_req, timeout=timeout)
     except HTTPError as e:
-        raise ServerError(f"HTTP {e.code}: {e.read().decode()}", code=e.code) from e
+        body = e.read().decode(errors="replace")
+        raise http_error_from_response(e.url, e.code, e.reason, e.headers, body) from e
     except Exception as e:
         raise AgentConnectionError(f"Streaming request failed: {e}") from e
 

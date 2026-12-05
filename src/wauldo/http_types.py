@@ -91,6 +91,29 @@ class ModelList(BaseModel):
     data: List[Model]
 
 
+# ── Usage ────────────────────────────────────────────────────────────────
+
+
+class UsageResponse(BaseModel):
+    """Response from GET /v1/usage: the calling account's usage, for a Wauldo Studio API key
+    (``wld_live_``) only.
+
+    ``limit`` and ``remaining`` are ``None`` on an unmetered plan; the ``daily_*`` fields
+    are set on the no-cost plans, whose requests are also capped per UTC day.
+    """
+
+    plan: str
+    period_start: str
+    period_end: str
+    used: int
+    limit: Optional[int] = None
+    remaining: Optional[int] = None
+    daily_used: int = 0
+    daily_limit: Optional[int] = None
+    daily_remaining: Optional[int] = None
+    daily_reset_at: Optional[str] = None
+
+
 # ── Embeddings ───────────────────────────────────────────────────────────
 
 

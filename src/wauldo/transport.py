@@ -218,7 +218,10 @@ class AsyncStdioTransport:
         self.timeout = timeout
         self._process: Optional[asyncio.subprocess.Process] = None
         self._request_id = 0
-        self._lock = asyncio.Lock()
+        # Created on first request, inside the running loop: on Python 3.9,
+        # asyncio.Lock() binds to the current loop at construction and raises
+        # when none is set (e.g. after asyncio.run() has returned).
+        self._lock: Optional[asyncio.Lock] = None
 
     @property
     def server_path(self) -> str:
@@ -295,6 +298,8 @@ class AsyncStdioTransport:
         if self._process is None:
             raise AgentConnectionError("Not connected. Call connect() first.")
 
+        if self._lock is None:
+            self._lock = asyncio.Lock()
         async with self._lock:
             self._request_id += 1
             request = {

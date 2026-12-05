@@ -18,6 +18,7 @@ Streams keep using ``urlopen``: one connection per stream, never pooled.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import logging
 import os
@@ -27,7 +28,7 @@ import weakref
 from collections import deque
 from functools import cache
 from types import TracebackType
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import (
     HTTPHandler,
     OpenerDirector,
@@ -86,8 +87,11 @@ class ConnectionPool:
         return (ConnectionPool, ())
 
     def close(self) -> None:
-        """Close the idle connections (done anyway when the pool is collected)."""
-        self._finalizer()
+        """Close the idle connections (done anyway when the pool is collected).
+
+        The pool stays usable: connections opened afterwards are kept again.
+        """
+        _close_idle(self._idle)
 
     def urlopen(
         self, req: Request, timeout: float,
@@ -216,6 +220,34 @@ class _PooledResponse:
         tb: TracebackType | None,
     ) -> None:
         self.close()
+
+
+#: Largest error body read before a retry so that its connection can be
+#: reused. A larger one, or one of unknown length, closes the connection
+#: instead: reading it could hold the retry up to the client's timeout.
+DRAIN_LIMIT = 64 * 1024
+
+
+def drain(resp: HTTPError) -> None:
+    """Read what is left of a response nobody will read (an ``HTTPError``
+    about to be retried), then close it.
+
+    Read to the end, its kept-alive connection goes back to the pool and the
+    retry reuses it; left unread, the connection is closed and the retry
+    pays a new TCP + TLS handshake. Only a body of known, small length is
+    read: it came with the status line. Never raises: the retry decides.
+    """
+    try:
+        headers = getattr(resp, "headers", None)
+        length = headers.get("Content-Length", "") if headers is not None else ""
+        has_body = getattr(resp, "fp", None) is not None
+        if has_body and length.isdigit() and int(length) <= DRAIN_LIMIT:
+            resp.read(int(length))
+    except Exception:  # noqa: BLE001 - best effort: the retry goes on regardless
+        pass
+    finally:
+        with contextlib.suppress(Exception):
+            resp.close()
 
 
 def _poolable(req: Request) -> bool:

@@ -22,6 +22,8 @@ class TaskErrorCode(str):
     INVALID_PRESET = "invalid_preset"
     #: The agent's inline workflow could not be loaded. Fix the agent.
     INVALID_AGENT_CONFIG = "invalid_agent_config"
+    #: The request is too large for the model. Shorten the prompt or use fewer or smaller documents.
+    INPUT_TOO_LARGE = "input_too_large"
     #: The model service is saturated. Retry in a few minutes.
     RATE_LIMITED = "rate_limited"
     #: The run did not finish within its time limit. Retry, or simplify the request.
@@ -37,6 +39,7 @@ TASK_ERROR_CODES = frozenset(
     {
         TaskErrorCode.INVALID_PRESET,
         TaskErrorCode.INVALID_AGENT_CONFIG,
+        TaskErrorCode.INPUT_TOO_LARGE,
         TaskErrorCode.RATE_LIMITED,
         TaskErrorCode.TIMEOUT,
         TaskErrorCode.MODEL_UNAVAILABLE,

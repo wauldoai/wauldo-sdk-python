@@ -2,6 +2,37 @@
 
 All notable changes to the Wauldo Python SDK.
 
+## [0.24.0] - 2026-12-05
+
+### Added
+- `TaskErrorCode.INPUT_TOO_LARGE` (`input_too_large`), in `TASK_ERROR_CODES`: a failed task whose input every model refused as too large. Shorten the prompt or use fewer or smaller documents; retrying it unchanged fails again.
+- `HttpClient.get_usage()` and `AsyncHttpClient.get_usage()` (`GET /v1/usage`), returning `UsageResponse` (exported from `wauldo`): the account's requests this month and, on the free plans, today. For a Wauldo Studio API key (`wld_live_`). `MockHttpClient.get_usage()` mirrors it.
+- `RateLimitError`, exported from `wauldo`, for a final HTTP 429 across `HttpClient`, `AgentsClient`, `MemoryClient`, `WorkflowsClient` and `HistoryClient`. It remains an `HttpError` and `urllib.error.HTTPError`, and exposes `retry_after`, `limit`, `remaining` and `reset_at` when the response provides them.
+- Quota 429 responses expose `details.reset_at_unix` alongside the existing human-readable `details.reset_at`; `RateLimitError.reset_at` reads the Unix timestamp.
+- `wauldo.openai`: `WauldoFactCheck.message` (why the verdict is not `SAFE`, `None` on `SAFE`) and `WauldoFactCheck.support_check_warning` (set when the check that the prompt states each claim did not run on all of them, even under `SAFE`), read from the server's response; `None` when the server does not send them.
+- `HttpClient.close()` and `AgentsClient.close()`, and both clients work as context managers (`with HttpClient(...) as client:`): they close the connections the clients keep open between calls since 0.23.1; the client stays usable. Without it, a client's connections close when the garbage collector frees it. `MockHttpClient` has them too.
+
+### Changed
+- `UnsupportedOperationError` (raised locally by `embeddings` for a `wld_live_` key) is now a `ServerError` with code 403, the error the TypeScript and Rust SDKs raise for the same refusal: `except ServerError` catches it in all three.
+- A retry after a 429, 503 or 5xx reuses the connection of the failed attempt when its error body is small and of known length (up to 64 KiB), instead of opening a new one with a new TCP + TLS handshake.
+
+### Deprecated
+- `AgentClient.reason()` and `AsyncAgentClient.reason()`: the MCP server has no reasoning tool (`reason_tree_of_thought`), so every call failed with a server error. They now validate their arguments, emit a `DeprecationWarning` and raise `ToolNotFoundError("reason_tree_of_thought")` without calling the server. Removed in the next major version; ask a model through `HttpClient.chat()` instead.
+
+### Fixed
+- `HttpClient` and `AsyncHttpClient`: a `Retry-After` longer than 30 s (a daily quota answers with the hours left until it resets) raises the `RateLimitError` at once instead of sleeping through it inside the call; `retry_after` says when to come back. Shorter waits are still honoured.
+- `AsyncHttpClient.get_insights()`, `get_analytics()` and `get_analytics_traffic()` always raised `ImportError`: they imported response models that do not exist in the package. They now return the route's decoded JSON as a `dict`.
+- `HttpClient(max_retries=0)` and `AsyncHttpClient(max_retries=0)` sent no request and failed every call: `max_retries` counts attempts, and a value below 1 now means one attempt.
+- Doc comments: `support_score` rises with the share of claims the sources support (0 when none are, up to 1 when all are); depending on the verification path it is that share or a stricter function of it, and it is capped when the verdict is downgraded. `AsyncHttpClient` needs `aiohttp` installed separately: there is no `wauldo[async]` extra, and the error raised without it now says `pip install aiohttp`.
+- `AsyncAgentClient` on Python 3.9: creating the client outside a running event loop (for example after an earlier `asyncio.run()` had returned) raised `RuntimeError: There is no current event loop`, and a client created in one `asyncio.run()` failed when reused in the next. The transport now creates its lock on the first request, inside the loop that runs it.
+- `HttpClient`: after a retry, the connection of the failed attempt stayed open until the garbage collector ran (the transport kept the error, and with it the unread response). It is now reused, or closed at once.
+
+### Documentation
+- Quickstart now starts with a direct API key from Wauldo Studio; RapidAPI remains documented as a legacy `HttpClient` option.
+- `TaskVerification.verification_retries`: always 0, kept for compatibility; the verification never starts a new run of the agent.
+- `wauldo.openai`: `response.wauldo.verdict` can be `UNCERTAIN` or `INSUFFICIENT_CLAIMS` too, and `SAFE` now means every claim is supported by the prompt (support score 1.0); the example showed `SAFE` with 0.94. An answer with most of its claims supported, but not all, is `UNCERTAIN` (server change).
+- `Verdict.INSUFFICIENT_CLAIMS`: the answer states nothing that can be checked (empty, only greetings, opinions or code, or a statement that the sources do not cover the question); it used to say "too short or empty". The server no longer lists such sentences as claims.
+
 ## [0.23.1] - 2026-11-23
 
 ### Changed

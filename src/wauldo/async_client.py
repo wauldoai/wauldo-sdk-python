@@ -9,7 +9,8 @@ from collections.abc import AsyncIterator
 from typing import Any, List, Optional, Union
 
 from .async_transport import AsyncHttpTransport
-from .exceptions import ValidationError
+from ._auth import is_client_key
+from .exceptions import UnsupportedOperationError, ValidationError
 from .http_streaming import raise_for_stream_error
 from .http_types import (
     ChatRequest,
@@ -17,6 +18,7 @@ from .http_types import (
     EmbeddingResponse,
     FactCheckResponse,
     ModelList,
+    UsageResponse,
     OrchestratorResponse,
     RagQueryResponse,
     RagUploadResponse,
@@ -33,7 +35,9 @@ class AsyncHttpClient:
     """Async HTTP client for the Wauldo REST API.
 
     Covers all OpenAI-compatible endpoints plus RAG and orchestrator.
-    Requires aiohttp: pip install wauldo[async]
+    Requires aiohttp, which is not a dependency of the package
+    (``pip install aiohttp``). Not exported from ``wauldo``: import it from
+    ``wauldo.async_client``.
     """
 
     def __init__(
@@ -67,6 +71,8 @@ class AsyncHttpClient:
         if self.api_key:
             h["Authorization"] = f"Bearer {self.api_key}"
         h.update(self._extra_headers)
+        if is_client_key(self.api_key):
+            h = {name: value for name, value in h.items() if name.lower() != "x-rapidapi-user"}
         return h
 
     async def _request(
@@ -89,6 +95,12 @@ class AsyncHttpClient:
         """GET /v1/models"""
         data = await self._request("GET", "/v1/models")
         return ModelList.model_validate_json(data)
+
+    async def get_usage(self) -> UsageResponse:
+        """GET /v1/usage -- The calling account's requests this month (and today on a
+        no-cost plan). Needs a Wauldo Studio API key (``wld_live_``)."""
+        data = await self._request("GET", "/v1/usage")
+        return UsageResponse.model_validate_json(data)
 
     async def chat(
         self, request: ChatRequest, timeout_ms: Optional[int] = None,
@@ -149,7 +161,11 @@ class AsyncHttpClient:
                         logger.warning("Malformed SSE chunk: %s", payload[:100])
 
     async def embeddings(self, input: Union[str, List[str]], model: str) -> EmbeddingResponse:
-        """POST /v1/embeddings"""
+        """POST /v1/embeddings -- unavailable to managed client keys."""
+        if is_client_key(self.api_key):
+            raise UnsupportedOperationError(
+                "POST /v1/embeddings is not available to managed client keys"
+            )
         body = {"input": input, "model": model}
         data = await self._request("POST", "/v1/embeddings", body)
         return EmbeddingResponse.model_validate_json(data)
@@ -321,25 +337,33 @@ class AsyncHttpClient:
         from .conversation import Conversation
         return Conversation(self, system=system, model=model)  # type: ignore[arg-type]
 
-    async def get_insights(self) -> "InsightsResponse":
-        """GET /v1/insights"""
-        from .http_types import InsightsResponse
+    # These three return the decoded JSON: typed models for them never existed
+    # (the methods imported classes absent from the package and always raised
+    # ImportError).
+    async def get_insights(self) -> dict[str, Any]:
+        """GET /v1/insights — request and token usage of the caller's key,
+        as a dict."""
         data = await self._request("GET", "/v1/insights")
-        return InsightsResponse.model_validate_json(data)
+        result: dict[str, Any] = json.loads(data)
+        return result
 
-    async def get_analytics(self, minutes: int = 60) -> "AnalyticsResponse":
-        """GET /v1/analytics"""
-        from .http_types import AnalyticsResponse
+    async def get_analytics(self, minutes: int = 60) -> dict[str, Any]:
+        """GET /v1/analytics — server-wide usage (cost over the last
+        ``minutes``), as a dict. Requires an administrator credential: any
+        other key or token gets HTTP 403 (raised as :class:`ServerError` with
+        ``code=403``)."""
         data = await self._request("GET", f"/v1/analytics?minutes={minutes}")
-        return AnalyticsResponse.model_validate_json(data)
+        result: dict[str, Any] = json.loads(data)
+        return result
 
-    async def get_analytics_traffic(self) -> "TrafficSummary":
+    async def get_analytics_traffic(self) -> dict[str, Any]:
         """GET /v1/analytics/traffic — traffic across every account of the
-        server. Requires an administrator credential: any other key or token
-        gets HTTP 403 (raised as :class:`ServerError` with ``code=403``)."""
-        from .http_types import TrafficSummary
+        server, as a dict. Requires an administrator credential: any other key
+        or token gets HTTP 403 (raised as :class:`ServerError` with
+        ``code=403``)."""
         data = await self._request("GET", "/v1/analytics/traffic")
-        return TrafficSummary.model_validate_json(data)
+        result: dict[str, Any] = json.loads(data)
+        return result
 
     async def rag_ask(self, question: str, text: str, source: str = "document") -> str:
         """Upload text and query in one call. Returns answer string."""

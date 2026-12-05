@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, Iterator, List, Literal, Optional
 
+from ._auth import may_forward_tenant
 from .agents_hitl import _HitlMixin
 from .agents_types import (
     Agent,
@@ -39,8 +40,8 @@ from .agents_types import (
     StateTransition,
     Task,
 )
-from .exceptions import HttpError, TaskTimeoutError
-from .http_pool import ConnectionPool
+from .exceptions import HttpError, TaskTimeoutError, http_error_from_response
+from .http_pool import ConnectionPool, drain
 
 #: The verification modes the server accepts; anything else is a 400.
 VerificationMode = Literal["strict", "balanced", "permissive"]
@@ -269,6 +270,18 @@ class AgentsClient(_HitlMixin):
         self.retry_backoff_sec = retry_backoff_sec
         self._pool = ConnectionPool()
 
+    def close(self) -> None:
+        """Close the connections kept open between calls (also done when the
+        client is garbage collected). The client stays usable: later calls
+        open, and keep, connections again."""
+        self._pool.close()
+
+    def __enter__(self) -> AgentsClient:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
     # ── Helpers ──────────────────────────────────────────────────────
 
     def _wait_budget(self, wait_sec: float) -> float:
@@ -283,7 +296,7 @@ class AgentsClient(_HitlMixin):
         h: Dict[str, str] = {"Content-Type": "application/json"}
         if self.api_key:
             h["Authorization"] = f"Bearer {self.api_key}"
-        if self.tenant:
+        if may_forward_tenant(self.api_key, self.tenant):
             h["x-rapidapi-user"] = self.tenant
         return h
 
@@ -318,11 +331,12 @@ class AgentsClient(_HitlMixin):
             except urllib.error.HTTPError as e:
                 if attempt < self.max_retries and _should_retry(method, e.code):
                     retry_after = e.headers.get("Retry-After")
+                    drain(e)  # its connection serves the retry
                     _sleep(_retry_delay(attempt, self.retry_backoff_sec, retry_after))
                     attempt += 1
                     continue
                 body_text = e.read(MAX_RESPONSE_SIZE).decode("utf-8", errors="replace")
-                raise HttpError(e.url, e.code, e.reason, e.headers, body_text) from None
+                raise http_error_from_response(e.url, e.code, e.reason, e.headers, body_text) from None
             except urllib.error.URLError as e:
                 # The request may not have reached the server (refused, reset):
                 # replayed only when replaying is safe. A timeout is not retried
@@ -477,8 +491,8 @@ class AgentsClient(_HitlMixin):
 
         ``fact_check_mode`` selects the verifier engine: ``"lexical"``
         (default, ~1s), ``"hybrid"`` (lexical + embeddings), or
-        ``"semantic"`` (embeddings + LLM-judge). Hybrid/semantic fall back
-        to lexical if the server's BGE cache is unavailable.
+        ``"semantic"`` (embeddings only). Hybrid/semantic fall back
+        to lexical if the server's embedding model is unavailable.
 
         ``webhook_url``: the server POSTs the task record there when the run
         completes or fails (public http(s) URL; a private or internal
@@ -726,7 +740,7 @@ class AgentsClient(_HitlMixin):
             body_text = e.read(MAX_RESPONSE_SIZE).decode("utf-8", errors="replace")
             if e.code == 404:
                 return None
-            raise HttpError(e.url, e.code, e.reason, e.headers, body_text) from None
+            raise http_error_from_response(e.url, e.code, e.reason, e.headers, body_text) from None
 
     def _settled_transition(self, task_id: str) -> Optional[StateTransition]:
         """Wait for the task to settle; its terminal event if it is over,

@@ -1,248 +1,113 @@
-# Wauldo Python SDK
+<p align="center"><img src="https://wauldo.com/img/logo-wauldo.png" alt="Wauldo" width="88"></p>
 
-[![PyPI](https://img.shields.io/pypi/v/wauldo.svg)](https://pypi.org/project/wauldo/)
-[![Downloads](https://img.shields.io/pypi/dm/wauldo.svg)](https://pypi.org/project/wauldo/)
-[![Python](https://img.shields.io/badge/python-3.9+-blue.svg)](https://python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+<h1 align="center">Wauldo Python SDK</h1>
 
-> **Verified AI answers from your documents.** Every response includes source citations, a confidence score and an audit trail — and when your documents don't hold the answer, it says so.
+<h3 align="center">Verified AI agents and fact-checking for Python — answers checked against their sources</h3>
 
-Official Python SDK for the [Wauldo API](https://wauldo.com) — answers grounded in your documents, with sources, a confidence score and smart model routing.
+<p align="center">
+  <strong>An answer alone does not tell you whether its sources back it.</strong><br>
+  <strong>Wauldo checks, then returns a verdict and a support score from 0 to 1.</strong>
+</p>
 
-## Why Wauldo?
+<p align="center">
+  Check any text against its source, or run an agent and read its answer together with its verification.
+</p>
 
-- **Grounded answers** — every answer is checked against your source documents, with citations
-- **Smart model routing** — auto-selects the cheapest model that meets quality
-- **One API, 7+ providers** — OpenAI, Anthropic, Google, Qwen, Meta, Mistral, DeepSeek with automatic fallback
-- **OpenAI-compatible** — swap your `base_url`, keep your existing code
-- **Full audit trail** — confidence score, grounded status, model used, latency on every response
+<p align="center">
+  <a href="https://pypi.org/project/wauldo/"><img src="https://img.shields.io/pypi/v/wauldo?style=for-the-badge&logo=pypi&logoColor=white&color=3776ab" alt="PyPI"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.9%2B-3776ab?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.9+"></a>
+  <a href="https://github.com/wauldoai/wauldo-sdk-python/blob/main/LICENSE"><img src="https://img.shields.io/pypi/l/wauldo?style=for-the-badge&color=22c55e" alt="License: MIT"></a>
+</p>
 
-## Quick Start
+<p align="center">
+  <a href="https://wauldo.com/docs">Docs</a> ·
+  <a href="https://wauldo.com/leaderboard">Benchmarks</a> ·
+  <a href="https://wauldo.com/pricing">Pricing</a> ·
+  <a href="https://rapidapi.com/binnewzzin/api/smart-rag-api">Legacy RapidAPI key</a>
+</p>
 
-```python
-from wauldo import HttpClient
+<p align="center"><sub>Python 3.9+ · typed · one runtime dependency (pydantic v2) · MIT</sub></p>
 
-client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
+---
 
-reply = client.chat_simple("auto", "What is Python?")
-print(reply)
-```
+## What this is
 
-> Got your key from RapidAPI? Use the RapidAPI host instead — see [RapidAPI](#rapidapi).
+Wauldo is an API for AI agents with verification built in: each agent's answer is checked against your documents and comes back with a verdict and a support score from 0 to 1. This package is its official Python client — agents, fact-checking, answers from your documents and OpenAI-compatible chat.
 
-## Installation
+## Quickstart
 
 ```bash
 pip install wauldo
 ```
 
-**Requirements:** Python 3.9+
-
-## Features
-
-### Chat Completions
+Create a direct API key in [Wauldo Studio](https://wauldo.com/studio/keys). Keep it on a trusted server and pass it as `api_key`; the SDK sends it as a bearer token.
 
 ```python
-from wauldo import HttpClient, ChatRequest, HttpChatMessage
+from wauldo import HttpClient
 
-client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
-
-request = ChatRequest(
-    model="auto",
-    messages=[
-        HttpChatMessage.system("You are a helpful assistant."),
-        HttpChatMessage.user("Explain Python decorators"),
-    ],
+client = HttpClient(
+    base_url="https://api.wauldo.com",
+    api_key="YOUR_API_KEY",
 )
-response = client.chat(request)
-print(response.choices[0].message.content)
-```
-
-### RAG — Upload & Query
-
-```python
-# Upload a document
-upload = client.rag_upload(content="Contract text here...", filename="contract.txt")
-print(f"Indexed {upload.chunks_count} chunks")
-
-# Or a file (PDF, DOCX, image, text; 10 MB max for the whole request) — text extraction happens server-side
-upload = client.upload_file("contract.pdf", title="Q3 Contract")
-print(f"Indexed {upload.chunks_count} chunks ({upload.content_type})")
-
-# Query with verified answer
-result = client.rag_query("What are the payment terms?")
-print(f"Answer: {result.answer}")
-print(f"Confidence: {result.get_confidence():.0%}")
-print(f"Grounded: {result.audit.grounded}")
-for source in result.sources:
-    print(f"  Source ({source.score:.0%}): {source.content[:80]}")
-```
-
-### Guard — Fact-Check Any Text
-
-```python
-# Verify a response against ground-truth sources
 result = client.fact_check(
     text="Returns are accepted within 60 days.",
-    source_context="Our return policy: 14 days.",
+    source_context="Returns are accepted within 14 days of purchase.",
 )
-print(result.verdict)  # rejected
-print(result.action)   # block
-
-# Optional: score relevance to the original question (decoupled from factuality)
-result = client.fact_check(
-    text="Rust was first released in 2010 by Mozilla Research.",
-    source_context="Rust is a systems language released in 2010 by Mozilla Research.",
-    query="What year was Rust released?",
-)
-print(result.verdict)  # verified
-if result.relevance:   # None when relevance could not be computed (see relevance_warning)
-    print(result.relevance.verdict)  # relevant | partial | off_topic
-    print(result.relevance.score)    # cosine similarity — interpret through verdict, not absolute value
+print(result.verdict, result.action)
+print(result.claims[0].reason, "-", result.claims[0].evidence)
 ```
 
-A response can be fully **verified** against sources and still **off-topic**
-for the question asked — the `relevance` block never influences the factual
-verdict. Currently only `relevance_mode="fast"` (embedding cosine) is supported.
+Example output:
 
-### Deployed Agents — create, run, stream
+```text
+rejected block
+numerical_mismatch - Returns are accepted within 14 days of purchase.
+```
 
-`AgentsClient` (plural) runs your deployed agents over the REST API. It is not
-`AgentClient`, the client of the local MCP server.
+The source says 14 days and the claim says 60: the claim is rejected, the recommended action is to block it, and the reason comes with the passage that contradicts it.
+
+**Then run an agent.** A run is checked against the documents you uploaded, so the sample uploads the policy first.
 
 ```python
-from wauldo import AgentsClient
+from wauldo import AgentsClient, HttpClient
 
-agents = AgentsClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY", tenant="my-tenant")
-# Transient failures are retried (max_retries=3, Retry-After honoured): 429/503 on any call,
-# 500/502/504 and connection errors on GET only, so a POST never runs an agent twice.
+HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY").rag_upload(
+    content="Returns are accepted within 14 days of purchase.",
+    filename="returns-policy.txt",
+)
 
+agents = AgentsClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
 agent = agents.create(
     "support-bot",
     '[agent]\nname = "support-bot"\n[model]\nprovider = "openrouter"\nname = "auto"',
-    description="Answers refund questions",
-    preset="general_task",
 )
-
-# One call: the server holds the response while the run completes,
-# so a quick run comes back verified in a single round-trip.
 task = agents.run_and_wait(agent.id, "Can I return a shirt 30 days after purchase?")
-print(task.result)                        # The answer
-print(task.verification.verdict)          # SAFE | UNVERIFIED | BLOCK | ...
-print(task.verification.support_score)    # 0.0 – 1.0
-
-# Need progress events? Start the run, then stream each workflow state as it completes.
-run = agents.run(agent.id, "Can I return a shirt 30 days after purchase?")
-for event in agents.stream_task(run.task_id):
-    # STREAM_LAGGED is a notice, not a state: the stream fell behind, the run goes on and
-    # the terminal event still comes (agents.get_task holds every state of the run).
-    print(f"  {event.state_name}: {event.duration_ms}ms")
-    if event.is_terminal:  # last event: result + verification, nothing left to fetch
-        payload = event.terminal_payload()  # None when the server withheld the output
-        print(payload["result"] if payload else event.condition)
-
-# Batch job: no polling, the server POSTs the task to your webhook when the run ends.
-run = agents.run(agent.id, "Summarise ticket #4521", webhook_url="https://example.com/hooks/wauldo")
-
-# A public link to the run, at creation.
-run = agents.run(agent.id, "Summarise ticket #4521", auto_share=True)
-print(run.share_url)
-
-# Waiting has a limit (timeout_sec, default 360 s: enough for ordinary runs); the task
-# keeps running past it. For long runs, pass a larger timeout_sec, stream, or use a webhook.
-from wauldo import TaskTimeoutError
-
-try:
-    task = agents.wait_for_task(run.task_id, timeout_sec=60)
-except TaskTimeoutError as e:  # also a TimeoutError
-    print(f"{e.task_id} still {e.last_status}")
-    task = agents.wait_for_task(e.task_id)  # keep waiting
-
-# Human approval: pause a task, then approve (it runs again) or reject (cancelled).
-# The reason is stored with the decision (task.decisions). A task left paused 7 days
-# without a decision is cancelled; resume_task() runs it again as a new task.
-agents.pause_task(run.task_id, reason="check the refund amount")
-agents.approve_task(run.task_id)   # or agents.reject_task(run.task_id)
-
-# An inline workflow at creation, used from the first run.
-flow_agent = agents.create("triage-bot", toml, custom_preset=my_workflow_contract)
-
-# A failed task is not an exception: its error is "code: message", parsed for you.
-if task.status == "failed":
-    info = task.error_info                 # TaskErrorInfo(code, message)
-    if info.code in ("invalid_preset", "invalid_agent_config"):
-        print(f"Fix the agent: {info.message}")
-    else:                                  # any other code, known or new: transient
-        retry = agents.resume_task(task.task_id)  # run it again later
+print(task.result)
+if task.verification:  # None when the run failed before it was verified
+    print(task.verification.verdict, task.verification.support_score)
 ```
 
-| `error_info.code` | Meaning | What to do |
-|---|---|---|
-| `invalid_preset` | The agent names a workflow preset that does not exist | Fix the agent |
-| `invalid_agent_config` | The agent's inline workflow could not be loaded | Fix the agent |
-| `rate_limited` | The model service is saturated | Retry in a few minutes |
-| `timeout` | The run did not finish within its time limit | Retry, or simplify the request |
-| `model_unavailable` | The model service is temporarily unavailable | Retry later |
-| `run_failed` | The run failed for another reason | Retry later |
+`task.result` is the answer, `verdict` says how far the sources back it (`SAFE`, `PARTIAL`, `CONFLICT`, `UNVERIFIED`, …) and `support_score` goes from 0 to 1 and rises with the share of its claims that the sources support: 0 when they support none, up to 1 when they support all. With no document uploaded there is nothing to check against: the verdict is `UNVERIFIED` and the score is 0. An agent name is unique, so `create` works once per name: [Agents](#agents) below finds the agent again.
 
-New codes may be added: handle an unknown one like `run_failed`. An error that
-does not start with a code (a task cancelled after 7 days without an approval
-decision) has `code` set to `None` and the whole error in `message`.
+## Features
 
-### Streaming (SSE)
+- **Verified agent runs** — create an agent, run it, and get the answer with a verdict, a support score and the claims that were checked.
+- **Fact-check of any text** — send a text and its source; get a verdict, a recommended action, and the reason for each rejected claim.
+- **Answers from your documents** — upload text or files, ask a question, and read the answer with the passages it rests on, or a refusal when they do not hold the answer.
+- **Streaming, webhooks and human approval** — follow a run state by state, receive it on a webhook, or pause it until someone approves.
+- **OpenAI-compatible chat** — completions, streaming and a conversation helper on the same client.
 
-```python
-from wauldo import ChatRequest, HttpChatMessage
+## Authentication
 
-request = ChatRequest(model="auto", messages=[HttpChatMessage.user("Hello!")])
-for chunk in client.chat_stream(request):
-    print(chunk, end="", flush=True)
-```
-
-### Conversation Helper
+| Key | Base URL | How it is sent | Clients |
+|---|---|---|---|
+| Direct API key | `https://api.wauldo.com` | `api_key=`, sent as `Authorization: Bearer` | every client |
+| Legacy RapidAPI key | `https://smart-rag-api.p.rapidapi.com` | `headers=`: `X-RapidAPI-Key` and `X-RapidAPI-Host` | `HttpClient` only |
 
 ```python
-conv = client.conversation(system="You are an expert on Python.", model="auto")
-reply = conv.say("What are list comprehensions?")
-follow_up = conv.say("Give me a nested example")
-```
+from wauldo import AgentsClient, HttpClient
 
-## Error Handling
-
-```python
-from wauldo import WauldoError, ServerError, AgentTimeoutError
-
-try:
-    response = client.chat(ChatRequest.quick("auto", "Hello"))
-except ServerError as e:
-    print(f"Server error: {e}")
-except AgentTimeoutError:
-    print("Request timed out")
-except WauldoError as e:
-    print(f"SDK error: {e}")
-```
-
-`AgentsClient`, `MemoryClient` and `WorkflowsClient` raise `HttpError` on an
-HTTP error status: a `ServerError` (so a `WauldoError`) that is also a
-`urllib.error.HTTPError`, so existing `except HTTPError` code keeps working.
-A wait that runs out raises `TaskTimeoutError` (an `AgentTimeoutError`).
-
-```python
-from wauldo import AgentsClient, HttpError, TaskTimeoutError
-
-try:
-    task = agents.run_and_wait(agent_id, "Qualify acme.com")
-except HttpError as e:
-    print(e.code, e.body)        # HTTP status, and the server's JSON error
-except TaskTimeoutError as e:
-    task = agents.wait_for_task(e.task_id)
-```
-
-## RapidAPI
-
-Keys from the free RapidAPI plan work on the RapidAPI host, not on `api.wauldo.com` (Enterprise keys):
-
-```python
+# RapidAPI key: the RapidAPI host and its two headers.
 client = HttpClient(
     base_url="https://smart-rag-api.p.rapidapi.com",
     headers={
@@ -250,22 +115,293 @@ client = HttpClient(
         "X-RapidAPI-Host": "smart-rag-api.p.rapidapi.com",
     },
 )
+# Direct API key: the same key for every client.
+client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
+agents = AgentsClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
 ```
 
-Get your free API key (500 verifications/month): [RapidAPI](https://rapidapi.com/binnewzzin/api/smart-rag-api)
+A direct key works on `api.wauldo.com`; a legacy RapidAPI key works on the RapidAPI host only. Every client defaults to `http://localhost:3000`, so pass `base_url` each time. Plans and limits are on the [pricing page](https://wauldo.com/pricing).
 
-## Links
+`AgentsClient`, `MemoryClient`, `WorkflowsClient` and `HistoryClient` also take `tenant=` for legacy `tig_live_` credentials. For a managed `wld_live_` key, the SDK omits that override and the server derives the account from the key. `POST /v1/embeddings` is not available to managed client keys; the Python client raises `UnsupportedOperationError` (a `ServerError` with code 403) before sending that request.
 
-- [Website](https://wauldo.com)
-- [Documentation](https://wauldo.com/docs)
-- [Live Demo](https://wauldo.com/demo)
-- [Benchmarks](https://wauldo.com/benchmarks)
-- [Pricing](https://wauldo.com/pricing)
+With a direct key, `client.get_usage()` (`GET /v1/usage`) reports the account's requests this month (`used`, `limit`, `remaining`) and, on the free plans, today (`daily_used`, `daily_limit`, `daily_remaining`). `limit` is `None` on an unmetered plan.
+
+## Usage
+
+### Agents
+
+```python
+from wauldo import AgentsClient
+
+agents = AgentsClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
+# An agent name is unique: create the agent once, then find it again by name.
+agent = next((a for a in agents.list().agents if a.name == "support-bot"), None)
+if agent is None:
+    agent = agents.create(
+        "support-bot",
+        '[agent]\nname = "support-bot"\n[model]\nprovider = "openrouter"\nname = "auto"',
+        description="Answers questions about the return policy",
+        preset="general_task",
+    )
+
+task = agents.run_and_wait(agent.id, "Can I return a shirt 30 days after purchase?")
+print(task.status, task.result)
+verification = task.verification
+if verification:
+    print(verification.verdict, verification.support_score, verification.message)
+    for claim in verification.claims:
+        print(claim.supported, claim.text)
+```
+
+`run_and_wait` is one call: the server holds the response while the run completes, so a quick run comes back verified in a single round-trip. The verdicts are the constants of `Verdict`: `SAFE`, `PARTIAL`, `UNCERTAIN`, `CONFLICT`, `BLOCK`, `UNVERIFIED` and `INSUFFICIENT_CLAIMS`; `message` gives the context when the verdict is not `SAFE`. `preset` names the built-in workflow the agent follows (`general_task` is the default), and `custom_preset=` takes an inline workflow instead. `create` raises `HttpError` when the name is already taken.
+
+To follow a run while it executes, start it with `run` and stream its states:
+
+```python
+run = agents.run(agent.id, "Can I return a shirt 30 days after purchase?")
+for event in agents.stream_task(run.task_id):
+    print(event.state_name, f"{event.duration_ms} ms")
+    if event.is_terminal:  # the last event carries the result and the verification
+        payload = event.terminal_payload()  # None when the server withheld the output
+        print(payload["result"] if payload else event.condition)
+```
+
+An event named `STREAM_LAGGED` is a notice, not a state: the stream fell behind, the run goes on, and the terminal event still comes.
+
+<details>
+<summary>Webhooks, sharing and timeouts</summary>
+
+```python
+from wauldo import TaskTimeoutError
+
+# No polling: the server POSTs the task to your URL when the run ends.
+run = agents.run(
+    agent.id,
+    "Can I return a shirt 30 days after purchase?",
+    webhook_url="https://example.com/hooks/wauldo",
+    auto_share=True,  # also publish the run: a public link comes back with it
+)
+print(run.share_url)
+
+# Waiting has a limit (360 s by default); the task keeps running past it.
+try:
+    task = agents.wait_for_task(run.task_id, timeout_sec=60)
+except TaskTimeoutError as e:  # also a builtin TimeoutError
+    print(f"{e.task_id} is still {e.last_status}")
+    task = agents.wait_for_task(e.task_id)  # keep waiting
+```
+
+The webhook URL must be a public `http(s)` address. A shared link expires 30 days after it is published; `unshare_task` withdraws it earlier. For a long run, pass a larger `timeout_sec`, stream it, or use a webhook.
+
+</details>
+
+<details>
+<summary>Human approval</summary>
+
+```python
+run = agents.run(agent.id, "Can I return a shirt 30 days after purchase?")
+agents.pause_task(run.task_id, reason="check the answer before it is sent")
+agents.approve_task(run.task_id)  # it runs again; agents.reject_task(run.task_id) cancels it
+task = agents.wait_for_task(run.task_id)
+print([(decision.action, decision.reason) for decision in task.decisions])
+```
+
+`wait_for_task` and `run_and_wait` return as soon as a task is paused (`task.status == "paused_for_approval"`). A task left paused 7 days without a decision is cancelled.
+
+</details>
+
+<details>
+<summary>Failed tasks and error codes</summary>
+
+```python
+# A failed task is not an exception: its error is "code: message", parsed for you.
+if task.status == "failed":
+    info = task.error_info                 # TaskErrorInfo(code, message), or None
+    if info and info.code in ("invalid_preset", "invalid_agent_config"):
+        print(f"Fix the agent: {info.message}")
+    else:                                  # any other code, known or new: transient
+        retry = agents.resume_task(task.task_id)  # run it again, as a new task
+```
+
+| `error_info.code` | Meaning | What to do |
+|---|---|---|
+| `invalid_preset` | The agent names a workflow preset that does not exist | Fix the agent |
+| `invalid_agent_config` | The agent's inline workflow could not be loaded | Fix the agent |
+| `input_too_large` | The request is too large for the model | Shorten the prompt or use fewer or smaller documents |
+| `rate_limited` | The model service is saturated | Retry in a few minutes |
+| `timeout` | The run did not finish within its time limit | Retry, or simplify the request |
+| `model_unavailable` | The model service is temporarily unavailable | Retry later |
+| `run_failed` | The run failed for another reason | Retry later |
+
+New codes may be added: handle an unknown one like `run_failed`. An error that does not start with a code (a task cancelled after 7 days without an approval decision) has `code` set to `None` and the whole error in `message`.
+
+</details>
+
+### Fact-check any text
+
+```python
+from wauldo import HttpClient
+
+# With a RapidAPI key, build the client as in the Quickstart.
+client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
+
+result = client.fact_check(
+    text="Returns are accepted within 60 days.",
+    source_context="Returns are accepted within 14 days of purchase.",
+)
+print(result.verdict, result.action)  # rejected block
+print(f"{result.supported_claims}/{result.total_claims} claims supported")
+for claim in result.claims:
+    print(claim.verdict, claim.reason, "-", claim.text)
+```
+
+`verdict` is `verified`, `weak` or `rejected`; `action` is `allow`, `review` or `block`. The default `mode="lexical"` is the fastest: it accepts a claim on its wording, and a meaning check can still reject it, never accept it; `"hybrid"` and `"semantic"` also accept on meaning. `guard` is an alias of `fact_check`.
+
+Pass the user's question as `query` to also learn whether the text answers it. A text can be fully verified and still off-topic: `relevance` never changes the factual verdict. Read it through its `verdict`, not through the raw `score`.
+
+```python
+result = client.fact_check(
+    text="Returns are accepted within 14 days of purchase.",
+    source_context="Returns are accepted within 14 days of purchase.",
+    query="Can I return a shirt 30 days after purchase?",
+)
+print(result.verdict)  # verified
+if result.relevance:  # None when relevance could not be computed
+    print(result.relevance.verdict)  # relevant | partial | off_topic
+else:
+    print(result.relevance_warning)
+```
+
+### Answers from your documents
+
+```python
+from wauldo import HttpClient
+
+client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
+
+doc = client.rag_upload(
+    content="Returns are accepted within 14 days of purchase.",
+    filename="returns-policy.txt",
+)
+print(doc.document_id, doc.chunks_count)
+
+result = client.rag_query("What is the refund policy?")
+print(result.answer)
+print(result.get_grounded(), result.get_confidence())
+for source in result.sources:
+    print(f"{source.score:.2f}", source.content[:80])
+```
+
+When the passages do not hold the answer, `answer` says that the documents lack the evidence instead of guessing. `get_grounded()` says whether the answer rests on the retrieved passages, and `get_confidence()` is the estimate, from 0 to 1, that those passages answer the question; `result.audit` holds the rest of the audit trail. A file (PDF, DOCX, image or text, 10 MB at most) goes through `client.upload_file("returns-policy.pdf", title="Returns policy")`: the server extracts its text. The server replaces the personal data it detects (emails, phone numbers, card numbers, IBANs, social security numbers) with placeholders before indexing; pass `pii_policy="keep"` to store the text as sent.
+
+### Chat and streaming
+
+```python
+from wauldo import ChatRequest, HttpChatMessage, HttpClient
+
+client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
+
+print(client.chat_simple("auto", "Write a one-line greeting for a support chat."))
+
+request = ChatRequest(
+    model="auto",
+    messages=[
+        HttpChatMessage.system("Answer as the support desk of an online shop, in one sentence."),
+        HttpChatMessage.user("Write a one-line greeting for a support chat."),
+    ],
+)
+for chunk in client.chat_stream(request):
+    print(chunk, end="", flush=True)
+
+conversation = client.conversation(system="Answer in one short sentence.", model="auto")
+print(conversation.say("Write a one-line greeting for a support chat."))
+print(conversation.say("Make it more formal."))  # the history is sent with each turn
+```
+
+`client.chat(request)` returns the whole `ChatResponse` and `client.list_models()` the available models. A `ChatResponse` has no verification field: to check a reply, pass its text to `fact_check` with the source it should rest on.
+
+### More clients
+
+All are imported from `wauldo`. The first three take `base_url`, `api_key` and `tenant` like `AgentsClient`, and `MockHttpClient` takes no argument; the [docs](https://wauldo.com/docs) describe the memory and workflow endpoints.
+
+| Client | What it covers |
+|---|---|
+| `MemoryClient` | Key-value memory by namespace: `set`, `get`, `list`, `search`, `delete` |
+| `WorkflowsClient` | State-machine workflows: `create`, `start_run`, `wait_for_run` |
+| `HistoryClient` | The log of finished tasks: `list`, `iter_pages`, `export` (CSV, JSONL or JSON), `delete_task` |
+| `MockHttpClient` | A stand-in for `HttpClient` in tests: fixed chat, embedding and document responses, no server |
+
+### Language-specific notes
+
+- The clients are synchronous and built on the standard library, with no HTTP dependency. The package exports no asynchronous HTTP client.
+- `HttpClient` and `AgentsClient` keep their HTTPS connections open between calls: reuse one client, and close its connections with `client.close()` or a `with` block when you are done (`with HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY") as client:`). The client stays usable after `close()`; without it, the connections close when the garbage collector frees the client.
+- Responses are typed (`py.typed` is shipped): pydantic models from `HttpClient`, dataclasses from `AgentsClient`.
+- Optional OpenAI middleware: `pip install 'wauldo[openai]'`, then `wauldo.openai.with_verification(client, wauldo_api_key="YOUR_API_KEY")` wraps an OpenAI client so that each completion carries a `.wauldo` attribute with its `verdict` and `support_score`.
+- `AgentsClient` (plural) runs deployed agents over the API. `AgentClient` and `AsyncAgentClient` are different: they talk to a local MCP server.
+
+## Error handling
+
+| Exception | Raised when | Also carries |
+|---|---|---|
+| `WauldoError` | Base class of every error below | `message`, `code` |
+| `ServerError` | `HttpClient` got an HTTP error status | `code` (the status) |
+| `HttpError` | An HTTP client got an HTTP error status; a `ServerError` and a `urllib.error.HTTPError` | `code`, `body`, `headers` |
+| `RateLimitError` | Any HTTP client received a final 429 response | `retry_after`, `limit`, `remaining`, `reset_at`; also an `HttpError` |
+| `AgentTimeoutError` | A request of `HttpClient` timed out | |
+| `TaskTimeoutError` | A wait on a task ran out; an `AgentTimeoutError` and a builtin `TimeoutError` | `task_id`, `last_status`, `timeout` |
+| `AgentConnectionError` | `HttpClient` could not reach the server | |
+| `ValidationError` | An argument was refused before anything was sent | `field` |
+
+```python
+from urllib.error import URLError
+
+from wauldo import AgentsClient, HttpError, RateLimitError, TaskTimeoutError
+
+agents = AgentsClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
+
+try:
+    task = agents.run_and_wait("YOUR_AGENT_ID", "Can I return a shirt 30 days after purchase?")
+except RateLimitError as e:
+    print(e.retry_after, e.remaining)
+except HttpError as e:
+    print(e.code, e.body)  # the HTTP status and the server's JSON error
+except TaskTimeoutError as e:
+    task = agents.wait_for_task(e.task_id)  # the task is still running: keep waiting
+except (URLError, TimeoutError) as e:  # server unreachable, or no answer within `timeout`
+    print(f"Network error: {e}")
+```
+
+A failed task is not an exception: read `task.error_info` (see "Failed tasks and error codes" under [Agents](#agents)). `fact_check` raises a plain `ValueError` for an empty text, an empty source or an unknown mode. `AgentsClient`, `MemoryClient`, `WorkflowsClient` and `HistoryClient` raise `urllib.error.URLError` when the server cannot be reached and a builtin `TimeoutError` when a request gets no answer within `timeout`; neither is a `WauldoError`.
+
+**Retries.** `AgentsClient` retries up to 3 times (`max_retries=3`): a 429 or 503 on any call, and a 500, 502, 504 or connection failure on a `GET` only, so a `POST` is never replayed after a 500, 502 or 504 and an agent never runs twice. `Retry-After` is honoured, timeouts are not retried, and `max_retries=0` turns retries off. `HttpClient` makes up to 3 attempts in all (`max_retries=3` counts attempts: `1` means no retry) on a 429, 500, 502, 503, 504 or connection failure, whatever the method, and honours `Retry-After` on a 429. `MemoryClient`, `WorkflowsClient` and `HistoryClient` do not retry.
+
+**Timeouts.** Each request has 120 seconds by default (`timeout=`, in seconds; 60 for `MemoryClient` and `HistoryClient`); `chat`, `rag_upload`, `upload_file` and `rag_query` also take `timeout_ms=` for one call. `run_and_wait` and `wait_for_task` wait 360 seconds by default (`timeout_sec=`), then raise `TaskTimeoutError` while the task keeps running.
+
+## Requirements and versioning
+
+[![Release workflow](https://img.shields.io/github/actions/workflow/status/wauldoai/wauldo-sdk-python/publish.yml?style=flat-square&label=release&logo=github)](https://github.com/wauldoai/wauldo-sdk-python/actions/workflows/publish.yml)
+[![pydantic v2](https://img.shields.io/badge/pydantic-v2-e92063?style=flat-square&logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
+
+- Python 3.9 or later. One runtime dependency: pydantic 2.
+- The package is in its 0.x series: a minor version can carry a breaking change, and each one is marked in the [changelog](https://github.com/wauldoai/wauldo-sdk-python/blob/main/CHANGELOG.md).
 
 ## Contributing
 
 Found a bug? Have a feature request? [Open an issue](https://github.com/wauldoai/wauldo-sdk-python/issues).
 
+---
+
+## Related
+
+- **[wauldo.com](https://wauldo.com)** — the platform
+- **[wauldo.com/leaderboard](https://wauldo.com/leaderboard)** — public benchmark, each run listed with its date
+- **[wauldo-sdk-js](https://github.com/wauldoai/wauldo-sdk-js)** · **[wauldo-sdk-rust](https://github.com/wauldoai/wauldo-sdk-rust)** — the same API in TypeScript and Rust
+- **[wauldo-leaderboard](https://github.com/wauldoai/wauldo-leaderboard)** — the benchmark runner, MIT
+
+---
+
 ## License
 
-MIT — see [LICENSE](./LICENSE)
+MIT — see [LICENSE](https://github.com/wauldoai/wauldo-sdk-python/blob/main/LICENSE).
+
+<p align="center"><sub>Built by the Wauldo team. If it is useful to you, a star helps others find it.</sub></p>

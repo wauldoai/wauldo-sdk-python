@@ -47,15 +47,18 @@ from .exceptions import (
     AgentConnectionError,
     AgentTimeoutError,
     HttpError,
+    RateLimitError,
     ServerError,
     TaskTimeoutError,
     ToolNotFoundError,
+    UnsupportedOperationError,
     ValidationError,
     WauldoError,
 )
 from .http_client import HttpClient
 from .http_types import (
     ChatMessage as HttpChatMessage,
+    UsageResponse,
 )
 from .http_types import (
     ChatRequest,
@@ -100,7 +103,7 @@ from .task_verification import (
 )
 from .workflows import WorkflowsClient
 
-__version__ = "0.23.1"
+__version__ = "0.24.0"
 __all__ = [
     # Deployed agents + tasks
     "AgentsClient",
@@ -155,6 +158,7 @@ __all__ = [
     "HttpChatMessage",
     "EmbeddingResponse",
     "ModelList",
+    "UsageResponse",
     "OrchestratorResponse",
     "RagAuditInfo",
     "RagQueryResponse",
@@ -173,9 +177,11 @@ __all__ = [
     "AgentTimeoutError",
     "TaskTimeoutError",
     "HttpError",
+    "RateLimitError",
     "ServerError",
     "ToolNotFoundError",
     "ValidationError",
+    "UnsupportedOperationError",
     # MCP Models
     "ReasoningResult",
     "ConceptResult",

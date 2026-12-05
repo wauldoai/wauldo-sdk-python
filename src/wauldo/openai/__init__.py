@@ -21,8 +21,14 @@ Usage :
         messages=[{"role": "user", "content": "Capital of France?"}],
     )
     # Standard OpenAI ChatCompletion, plus :
-    # response.wauldo.verdict          == "SAFE" | "UNVERIFIED" | "CONFLICT" | ...
-    # response.wauldo.support_score    == 0.94
+    # response.wauldo.verdict          == "SAFE" (every claim supported) | "UNCERTAIN"
+    #                                     | "PARTIAL" | "UNVERIFIED" | "CONFLICT"
+    #                                     | "INSUFFICIENT_CLAIMS"
+    # response.wauldo.message          == None on SAFE, else why the verdict is not SAFE
+    # response.wauldo.support_check_warning == None, or why the check that the
+    #                                     prompt states each claim did not run on
+    #                                     all of them (can accompany SAFE)
+    # response.wauldo.support_score    == 1.0
     # response.wauldo.halluc_rate      == 0.0
     # response.wauldo.claims_count     == 7
     # response.wauldo.fact_check_mode  == "lexical" (default) | "hybrid" | "semantic"

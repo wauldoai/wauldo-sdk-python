@@ -7,6 +7,7 @@ from wauldo.exceptions import (
     ServerError,
     ValidationError,
     ToolNotFoundError,
+    RateLimitError,
 )
 
 
@@ -51,6 +52,16 @@ class TestServerError:
         error = ServerError("Server failed", code=-32603)
         assert error.message == "Server failed"
         assert error.code == -32603
+
+
+def test_rate_limit_error_reads_unix_reset_timestamp():
+    error = RateLimitError(
+        "https://api.example.test",
+        "Too Many Requests",
+        {"Retry-After": "60"},
+        '{"error":{"details":{"reset_at":"First day of next month (UTC)","reset_at_unix":1793491200}}}',
+    )
+    assert error.reset_at == 1793491200
 
 
 class TestValidationError:

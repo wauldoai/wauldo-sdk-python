@@ -7,7 +7,8 @@ import logging
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Union
 
-from .exceptions import ValidationError
+from ._auth import is_client_key
+from .exceptions import UnsupportedOperationError, ValidationError
 from .http_streaming import stream_chat_sse
 from .http_transport import HttpTransport
 from .http_types import (
@@ -16,6 +17,7 @@ from .http_types import (
     EmbeddingResponse,
     FactCheckResponse,
     ModelList,
+    UsageResponse,
     OrchestratorResponse,
     RagQueryResponse,
     RagUploadResponse,
@@ -67,11 +69,29 @@ class HttpClient:
             on_error=on_error,
         )
 
+    def close(self) -> None:
+        """Close the connections kept open between calls. The client stays
+        usable: later calls open, and keep, connections again.
+
+        Without it, they close when the garbage collector frees the client:
+        the transport calls back the client for its headers, a cycle that
+        reference counting alone does not free.
+        """
+        self._transport._pool.close()
+
+    def __enter__(self) -> HttpClient:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
     def _headers(self) -> dict[str, str]:
         h: dict[str, str] = {"Content-Type": "application/json"}
         if self.api_key:
             h["Authorization"] = f"Bearer {self.api_key}"
         h.update(self._extra_headers)
+        if is_client_key(self.api_key):
+            h = {name: value for name, value in h.items() if name.lower() != "x-rapidapi-user"}
         return h
 
     def _request(
@@ -87,6 +107,12 @@ class HttpClient:
         """GET /v1/models -- List available LLM models."""
         data = self._request("GET", "/v1/models")
         return ModelList.model_validate_json(data)
+
+    def get_usage(self) -> UsageResponse:
+        """GET /v1/usage -- The calling account's requests this month (and today on a
+        no-cost plan). Needs a Wauldo Studio API key (``wld_live_``)."""
+        data = self._request("GET", "/v1/usage")
+        return UsageResponse.model_validate_json(data)
 
     def chat(
         self, request: ChatRequest, timeout_ms: Optional[int] = None,
@@ -137,7 +163,11 @@ class HttpClient:
         yield from stream_chat_sse(url, data, self._headers(), self.timeout)
 
     def embeddings(self, input: Union[str, List[str]], model: str) -> EmbeddingResponse:
-        """POST /v1/embeddings -- Generate text embeddings."""
+        """POST /v1/embeddings -- Generate text embeddings with legacy credentials."""
+        if is_client_key(self.api_key):
+            raise UnsupportedOperationError(
+                "POST /v1/embeddings is not available to managed client keys"
+            )
         body = {"input": input, "model": model}
         data = self._request("POST", "/v1/embeddings", body)
         return EmbeddingResponse.model_validate_json(data)

@@ -2,7 +2,7 @@
 
 import pytest
 from wauldo.client import AgentClient, AsyncAgentClient
-from wauldo.exceptions import ValidationError
+from wauldo.exceptions import ToolNotFoundError, ValidationError
 
 
 class TestAgentClientValidation:
@@ -81,6 +81,27 @@ class TestAgentClientValidation:
         with pytest.raises(ValidationError) as exc:
             client.plan_task("test", max_steps=21)
         assert exc.value.field == "max_steps"
+
+
+class TestReasonDeprecated:
+    """reason() names a tool the MCP server does not have: it fails at once,
+    with a deprecation warning, and never reaches the server (no connection
+    here: calling it would raise AgentConnectionError instead)."""
+
+    def test_reason_raises_tool_not_found_without_calling_server(self) -> None:
+        client = AgentClient(auto_connect=False)
+        with (
+            pytest.warns(DeprecationWarning, match="removed in the next major"),
+            pytest.raises(ToolNotFoundError) as exc,
+        ):
+            client.reason("How to sort nearly sorted data?")
+        assert exc.value.tool_name == "reason_tree_of_thought"
+
+    @pytest.mark.asyncio
+    async def test_async_reason_raises_tool_not_found_without_calling_server(self) -> None:
+        client = AsyncAgentClient(auto_connect=False)
+        with pytest.warns(DeprecationWarning), pytest.raises(ToolNotFoundError):
+            await client.reason("How to sort nearly sorted data?")
 
 
 class TestAsyncAgentClientValidation:

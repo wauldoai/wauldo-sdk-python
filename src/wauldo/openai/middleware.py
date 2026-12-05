@@ -21,6 +21,8 @@ from typing import Any, Optional
 import urllib.error
 import urllib.request
 
+from .._auth import may_forward_tenant
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_WAULDO_API = "https://api.wauldo.com"
@@ -52,11 +54,17 @@ class WauldoFactCheck:
     fact_check_mode: str = "lexical"
     share_url: Optional[str] = None
     error: Optional[str] = None
+    # Why the verdict is not SAFE (None on SAFE), in plain sentences.
+    message: Optional[str] = None
+    # Set when the check that the prompt states each claim did not run on
+    # all of them (even under SAFE).
+    support_check_warning: Optional[str] = None
 
     @classmethod
     def from_response(cls, payload: Any, mode: str) -> "WauldoFactCheck":
         """Parse the shape returned by `/v1/external-runs` :
-        `{task_id, verdict, support_score, halluc_rate, claims_count, claims, share?, ...}`.
+        `{task_id, verdict, message?, support_check_warning?, support_score,
+        halluc_rate, claims_count, claims, share?, ...}`.
         Reads `support_score` directly (Task-style verdict shape) ;
         `share.url` populated when the caller requested `auto_share=True`.
         """
@@ -77,6 +85,8 @@ class WauldoFactCheck:
             if isinstance(share, dict) and isinstance(share.get("url"), str)
             else None
         )
+        message = payload.get("message")
+        warning = payload.get("support_check_warning")
         return cls(
             verdict=verdict,
             support_score=support,
@@ -84,6 +94,8 @@ class WauldoFactCheck:
             claims_count=int(claims_count),
             fact_check_mode=mode,
             share_url=share_url,
+            message=message if isinstance(message, str) else None,
+            support_check_warning=warning if isinstance(warning, str) else None,
         )
 
 
@@ -139,9 +151,9 @@ def _post_external_run(
     already paid for `openai` and we don't want to add `requests` to
     the optional install set.
 
-    The `tenant` header (`X-RapidAPI-User`) is required by the
-    upstream auth middleware when `RAPIDAPI_SECRET` is set on the
-    server. Self-host deployments without RapidAPI proxying ignore it.
+    The `tenant` header (`X-RapidAPI-User`) is a legacy override for
+    proxy credentials. Account-bound `wld_live_` keys omit it; the server
+    derives their tenant from the verified key.
     """
     payload = {
         "prompt": prompt,
@@ -159,7 +171,7 @@ def _post_external_run(
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    if tenant:
+    if may_forward_tenant(api_key, tenant):
         headers["X-RapidAPI-User"] = tenant
     req = urllib.request.Request(
         url=f"{base_url.rstrip('/')}/v1/external-runs",
@@ -492,7 +504,7 @@ def with_verification(
             / self-host.
         fact_check_mode: `"lexical"` (default, ~1s), `"hybrid"`
             (lexical + embeddings, ~3-5s) or `"semantic"`
-            (embeddings + LLM-judge, ~5-15s).
+            (embeddings only).
         timeout: Hard timeout on the verify round-trip in seconds.
             On timeout, the consumer gets `response.wauldo.error` set.
         raise_on_error: Default False (fail-open). Set True to bubble

@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import json as _json
 import logging
 from typing import Callable, Optional
 
-from .exceptions import AgentConnectionError, AgentTimeoutError, ServerError, WauldoError
+from .exceptions import (
+    AgentConnectionError,
+    AgentTimeoutError,
+    ServerError,
+    WauldoError,
+    http_client_error_from_response,
+)
+from .http_transport import retry_after_too_long
 
 logger = logging.getLogger("wauldo")
 
@@ -22,7 +28,7 @@ def _import_aiohttp():
     except ImportError as e:  # pragma: no cover - exercised via async path
         raise ImportError(
             "The async client requires aiohttp. Install it with: "
-            "pip install 'wauldo[async]'"
+            "pip install aiohttp"
         ) from e
     return aiohttp
 
@@ -40,7 +46,9 @@ class AsyncHttpTransport:
         on_error: Optional[Callable[[Exception], None]] = None,
     ) -> None:
         self.timeout = timeout
-        self.max_retries = max_retries
+        # Counts attempts, not retries: 1 sends the request once. Below 1 it
+        # used to send nothing and fail every call.
+        self.max_retries = max(1, max_retries)
         self.retry_backoff = retry_backoff
         self._headers_fn = headers_fn
         self._on_request = on_request
@@ -97,7 +105,11 @@ class AsyncHttpTransport:
                         self._on_response(resp.status, elapsed)
 
                     if resp.status >= 400:
-                        if resp.status in (429, 500, 502, 503, 504) and attempt < self.max_retries - 1:
+                        if (
+                            resp.status in (429, 500, 502, 503, 504)
+                            and attempt < self.max_retries - 1
+                            and not retry_after_too_long(resp.headers)
+                        ):
                             delay = self._backoff_delay(attempt, resp.status, resp.headers)
                             logger.warning(
                                 "Retry %d/%d: HTTP %d — backoff %.1fs",
@@ -107,11 +119,9 @@ class AsyncHttpTransport:
                             continue
 
                         body_text = body.decode(errors="replace")
-                        try:
-                            msg = _json.loads(body_text).get("error", {}).get("message", body_text)
-                        except Exception:
-                            msg = body_text
-                        err = ServerError(f"HTTP {resp.status}: {msg}", code=resp.status)
+                        err = http_client_error_from_response(
+                            str(resp.url), resp.status, resp.reason or "", resp.headers, body_text
+                        )
                         if self._on_error:
                             self._on_error(err)
                         raise err
@@ -143,7 +153,7 @@ class AsyncHttpTransport:
                 raise WauldoError(f"Request failed: {e}") from e
 
         raise AgentConnectionError(
-            f"Request failed after {self.max_retries} retries: {last_error}"
+            f"Request failed after {self.max_retries} attempts: {last_error}"
         )
 
     def _backoff_delay(self, attempt: int, status: Optional[int] = None, headers=None) -> float:

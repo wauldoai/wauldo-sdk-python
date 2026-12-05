@@ -37,6 +37,9 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, Iterator, Optional
 
+from ._auth import may_forward_tenant
+from .exceptions import http_error_from_response
+
 #: Max bytes the client will accept from a single response. Protects against
 #: hostile or misbehaving servers that try to stream gigabytes. Mirrors
 #: the cap used by :mod:`wauldo.memory`.
@@ -81,7 +84,7 @@ class HistoryClient:
         h: Dict[str, str] = {"Content-Type": "application/json"}
         if self.api_key:
             h["Authorization"] = f"Bearer {self.api_key}"
-        if self.tenant:
+        if may_forward_tenant(self.api_key, self.tenant):
             h["x-rapidapi-user"] = self.tenant
         return h
 
@@ -99,9 +102,7 @@ class HistoryClient:
                 return _bounded_read(resp)
         except urllib.error.HTTPError as e:
             body_text = e.read(MAX_RESPONSE_SIZE).decode("utf-8", errors="replace")
-            raise urllib.error.HTTPError(
-                e.url, e.code, f"{e.reason}: {body_text}", e.headers, None
-            ) from None
+            raise http_error_from_response(e.url, e.code, e.reason, e.headers, body_text) from None
 
     def _request_json(
         self,
