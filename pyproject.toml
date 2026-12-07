@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wauldo"
-version = "0.24.0"
+version = "0.25.0"
 description = "Official Python SDK for Wauldo — Verified AI answers from your documents"
 readme = "README.md"
 license = {text = "MIT"}
@@ -65,6 +65,8 @@ packages = ["src/wauldo"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# Test this checkout's sources, not a copy of the package installed from another one.
+pythonpath = ["src"]
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]

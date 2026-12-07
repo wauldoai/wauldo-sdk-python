@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Union
+from urllib.parse import quote
 
 from ._auth import is_client_key
 from .exceptions import UnsupportedOperationError, ValidationError
@@ -17,6 +18,7 @@ from .http_types import (
     EmbeddingResponse,
     FactCheckResponse,
     ModelList,
+    OrgUsageResponse,
     UsageResponse,
     OrchestratorResponse,
     RagQueryResponse,
@@ -25,6 +27,7 @@ from .http_types import (
     VerifyCitationResponse,
 )
 from .multipart import MAX_UPLOAD_FILE_SIZE, encode_text_upload, encode_upload_file
+from .document_scope import check_document_ids
 from .pii import check_pii_policy
 
 if TYPE_CHECKING:
@@ -113,6 +116,19 @@ class HttpClient:
         no-cost plan). Needs a Wauldo Studio API key (``wld_live_``)."""
         data = self._request("GET", "/v1/usage")
         return UsageResponse.model_validate_json(data)
+
+    def get_org_usage(self, org_id: Optional[str] = None) -> OrgUsageResponse:
+        """GET /v1/org/usage -- This month's requests of each account of an organization.
+
+        With a member account's Wauldo Studio API key (``wld_live_``), leave
+        ``org_id`` unset: the server reads that account's organization. The API
+        operator's admin credential passes ``org_id`` (HTTP 400 without it). Any
+        other credential, or another organization's ``org_id``, gets HTTP 403."""
+        path = "/v1/org/usage"
+        if org_id is not None:
+            path += "?org_id=" + quote(org_id, safe="")
+        data = self._request("GET", path)
+        return OrgUsageResponse.model_validate_json(data)
 
     def chat(
         self, request: ChatRequest, timeout_ms: Optional[int] = None,
@@ -263,6 +279,7 @@ class HttpClient:
         timeout_ms: Optional[int] = None,
         debug: bool = False,
         quality_mode: Optional[str] = None,
+        document_ids: Optional[List[str]] = None,
     ) -> RagQueryResponse:
         """POST /v1/query -- Query RAG knowledge base.
 
@@ -272,9 +289,14 @@ class HttpClient:
             timeout_ms: Per-request timeout in milliseconds.
             debug: Enable debug mode — returns retrieval funnel details.
             quality_mode: "fast", "balanced", or "premium".
+            document_ids: Ask only these documents (the ids ``rag_upload``
+                and ``upload_file`` return, at most 100); ``None``: every
+                document. ``audit.document_ids`` echoes them; a server that
+                predates the filter echoes nothing and searched every document.
 
         Raises:
-            ValidationError: If query is empty or top_k is out of range (1-100).
+            ValidationError: If query is empty, top_k is out of range (1-100),
+                or document_ids is empty or names more than 100 documents.
         """
         if not query.strip():
             raise ValidationError("Query cannot be empty", field="query")
@@ -285,6 +307,8 @@ class HttpClient:
             body["debug"] = True
         if quality_mode:
             body["quality_mode"] = quality_mode
+        if document_ids is not None:
+            body["document_ids"] = check_document_ids(document_ids)
         data = self._request("POST", "/v1/query", body, timeout_ms=timeout_ms)
         return RagQueryResponse.model_validate_json(data)
 

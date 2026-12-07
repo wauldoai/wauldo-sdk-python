@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from typing import Any, List, Optional, Union
+from urllib.parse import quote
 
 from .async_transport import AsyncHttpTransport
 from ._auth import is_client_key
@@ -18,6 +19,7 @@ from .http_types import (
     EmbeddingResponse,
     FactCheckResponse,
     ModelList,
+    OrgUsageResponse,
     UsageResponse,
     OrchestratorResponse,
     RagQueryResponse,
@@ -26,6 +28,7 @@ from .http_types import (
     VerifyCitationResponse,
 )
 from .multipart import MAX_UPLOAD_FILE_SIZE, encode_text_upload, encode_upload_file
+from .document_scope import check_document_ids
 from .pii import check_pii_policy
 
 logger = logging.getLogger("wauldo")
@@ -101,6 +104,19 @@ class AsyncHttpClient:
         no-cost plan). Needs a Wauldo Studio API key (``wld_live_``)."""
         data = await self._request("GET", "/v1/usage")
         return UsageResponse.model_validate_json(data)
+
+    async def get_org_usage(self, org_id: Optional[str] = None) -> OrgUsageResponse:
+        """GET /v1/org/usage -- This month's requests of each account of an organization.
+
+        With a member account's Wauldo Studio API key (``wld_live_``), leave
+        ``org_id`` unset: the server reads that account's organization. The API
+        operator's admin credential passes ``org_id`` (HTTP 400 without it). Any
+        other credential, or another organization's ``org_id``, gets HTTP 403."""
+        path = "/v1/org/usage"
+        if org_id is not None:
+            path += "?org_id=" + quote(org_id, safe="")
+        data = await self._request("GET", path)
+        return OrgUsageResponse.model_validate_json(data)
 
     async def chat(
         self, request: ChatRequest, timeout_ms: Optional[int] = None,
@@ -240,8 +256,18 @@ class AsyncHttpClient:
         timeout_ms: Optional[int] = None,
         debug: bool = False,
         quality_mode: Optional[str] = None,
+        document_ids: Optional[List[str]] = None,
     ) -> RagQueryResponse:
-        """POST /v1/query"""
+        """POST /v1/query -- as :meth:`HttpClient.rag_query`.
+
+        ``document_ids`` asks only these documents (at most 100); ``None``:
+        every document. ``audit.document_ids`` echoes them.
+
+        Raises:
+            ValidationError: If query is empty, top_k is out of range (1-100),
+                or document_ids is empty, not a list of str, or names more
+                than 100 documents.
+        """
         if not query.strip():
             raise ValidationError("Query cannot be empty", field="query")
         if not 1 <= top_k <= 100:
@@ -251,6 +277,8 @@ class AsyncHttpClient:
             body["debug"] = True
         if quality_mode:
             body["quality_mode"] = quality_mode
+        if document_ids is not None:
+            body["document_ids"] = check_document_ids(document_ids)
         data = await self._request("POST", "/v1/query", body, timeout_ms=timeout_ms)
         return RagQueryResponse.model_validate_json(data)
 
@@ -348,8 +376,10 @@ class AsyncHttpClient:
         return result
 
     async def get_analytics(self, minutes: int = 60) -> dict[str, Any]:
-        """GET /v1/analytics — server-wide usage (cost over the last
-        ``minutes``), as a dict. Requires an administrator credential: any
+        """GET /v1/analytics — server-wide cache, token and dedup counters
+        since the server started, as a dict (no dollar figure). ``minutes``
+        is ignored by the server and kept for compatibility. Requires an
+        administrator credential: any
         other key or token gets HTTP 403 (raised as :class:`ServerError` with
         ``code=403``)."""
         data = await self._request("GET", f"/v1/analytics?minutes={minutes}")

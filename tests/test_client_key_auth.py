@@ -97,3 +97,62 @@ def test_get_usage_unmetered_plan_has_no_limits(monkeypatch):
     )
     usage = client.get_usage()
     assert usage.limit is None and usage.remaining is None and usage.daily_limit is None
+
+
+ORG_USAGE = (
+    '{"org_id":"acme","org_name":"Acme","tier":"pro",'
+    '"period_start":"2026-12-01T00:00:00Z","period_end":"2027-01-01T00:00:00Z",'
+    '"total_used":15,"accounts":[{"account_id":"acct-a","used":12},'
+    '{"account_id":"acct-b","used":3}]}'
+)
+
+
+def test_get_org_usage_reads_the_member_org_without_org_id(monkeypatch):
+    client = HttpClient("https://api.example", api_key=CLIENT_KEY)
+    calls = []
+
+    def fake_request(method, path, body=None, **_):
+        calls.append((method, path))
+        return ORG_USAGE
+
+    monkeypatch.setattr(client, "_request", fake_request)
+    usage = client.get_org_usage()
+    assert calls == [("GET", "/v1/org/usage")]
+    assert (usage.org_id, usage.total_used) == ("acme", 15)
+    assert [(a.account_id, a.used) for a in usage.accounts] == [("acct-a", 12), ("acct-b", 3)]
+
+    async def call_async():
+        aclient = AsyncHttpClient("https://api.example", api_key=CLIENT_KEY)
+
+        async def fake_async_request(method, path, body=None, **_):
+            calls.append((method, path))
+            return ORG_USAGE
+
+        monkeypatch.setattr(aclient, "_request", fake_async_request)
+        return await aclient.get_org_usage()
+
+    assert asyncio.run(call_async()) == usage
+    assert calls[-1] == ("GET", "/v1/org/usage")
+
+
+def test_get_org_usage_encodes_the_admin_org_id(monkeypatch):
+    client = HttpClient("https://api.example", api_key=CLIENT_KEY)
+    calls = []
+    monkeypatch.setattr(
+        client, "_request", lambda method, path, *a, **k: calls.append(path) or ORG_USAGE
+    )
+    client.get_org_usage("acme corp&x=1")
+    assert calls == ["/v1/org/usage?org_id=acme%20corp%26x%3D1"]
+
+    async def call_async():
+        aclient = AsyncHttpClient("https://api.example", api_key=CLIENT_KEY)
+
+        async def fake_async_request(method, path, body=None, **_):
+            calls.append(path)
+            return ORG_USAGE
+
+        monkeypatch.setattr(aclient, "_request", fake_async_request)
+        return await aclient.get_org_usage("acme corp&x=1")
+
+    asyncio.run(call_async())
+    assert calls[-1] == "/v1/org/usage?org_id=acme%20corp%26x%3D1"

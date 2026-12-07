@@ -114,6 +114,26 @@ class UsageResponse(BaseModel):
     daily_reset_at: Optional[str] = None
 
 
+class OrgAccountUsage(BaseModel):
+    """One member account's requests this month (the counter its quota is enforced on)."""
+
+    account_id: str
+    used: int
+
+
+class OrgUsageResponse(BaseModel):
+    """Response from GET /v1/org/usage: this month's requests of each account of an
+    organization. ``tier`` is the organization's label, not its accounts' plans."""
+
+    org_id: str
+    org_name: str
+    tier: str
+    period_start: str
+    period_end: str
+    total_used: int
+    accounts: List[OrgAccountUsage]
+
+
 # ── Embeddings ───────────────────────────────────────────────────────────
 
 
@@ -184,6 +204,9 @@ class RagAuditInfo(BaseModel):
     candidates_after_tenant: Optional[int] = None
     candidates_after_score: Optional[int] = None
     query_type: Optional[str] = None
+    # The documents the question was asked of (``document_ids``); ``None``
+    # when every document was, or when the server predates the filter.
+    document_ids: Optional[List[str]] = None
 
 
 class RagQueryResponse(BaseModel):

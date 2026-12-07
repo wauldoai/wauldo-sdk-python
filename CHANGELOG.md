@@ -2,6 +2,17 @@
 
 All notable changes to the Wauldo Python SDK.
 
+## [Unreleased]
+
+## [0.25.0] - 2026-12-07
+
+### Added
+- `rag_query(..., document_ids=[...])` on `HttpClient`, `AsyncHttpClient` and `MockHttpClient`: ask only these documents (at most 100); `RagAuditInfo.document_ids` echoes them, `None` from a server that predates the filter (it searched every document). An empty list, or one that is not of `str` ids, raises `ValidationError`; `MAX_DOCUMENT_IDS` is exported.
+- `HttpClient.get_org_usage(org_id=None)` and `AsyncHttpClient.get_org_usage(org_id=None)` (`GET /v1/org/usage`), returning `OrgUsageResponse` and `OrgAccountUsage` (exported from `wauldo`): this month's requests of each account of an organization (`total_used`, `accounts[].used`). With a member account's Wauldo Studio API key, leave `org_id` unset; the API operator's admin credential passes it. `MockHttpClient.get_org_usage()` mirrors it.
+
+### Changed
+- `AsyncHttpClient.get_analytics()`: the server no longer returns the `cost` block (`total_cost_usd`, `cost_per_hour_usd`), a flat-rate estimate rather than a cost; code reading `result["cost"]` gets a `KeyError`. `minutes` is ignored by the server and kept for compatibility.
+
 ## [0.24.0] - 2026-12-05
 
 ### Added

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, List, Optional, Union
 if TYPE_CHECKING:
     from .conversation import Conversation
 
+from .document_scope import check_document_ids
 from .http_types import (
     ChatChoice,
     ChatMessage,
@@ -18,6 +19,8 @@ from .http_types import (
     EmbeddingUsage,
     Model,
     ModelList,
+    OrgAccountUsage,
+    OrgUsageResponse,
     UsageResponse,
     OrchestratorResponse,
     RagQueryResponse,
@@ -78,6 +81,18 @@ class MockHttpClient:
             limit=10_000,
             remaining=10_000,
             daily_reset_at="2026-01-02T00:00:00Z",
+        )
+
+    def get_org_usage(self, org_id: Optional[str] = None) -> OrgUsageResponse:
+        """Return a mocked organization report: one member account that has sent no request."""
+        return OrgUsageResponse(
+            org_id=org_id or "org-mock",
+            org_name="Mock Org",
+            tier="free",
+            period_start="2026-01-01T00:00:00Z",
+            period_end="2026-02-01T00:00:00Z",
+            total_used=0,
+            accounts=[OrgAccountUsage(account_id="acct-mock", used=0)],
         )
 
     def list_models(self) -> ModelList:
@@ -150,8 +165,11 @@ class MockHttpClient:
     def rag_query(
         self, query: str, top_k: int = 5, timeout_ms: Optional[int] = None,
         debug: bool = False, quality_mode: Optional[str] = None,
+        document_ids: Optional[List[str]] = None,
     ) -> RagQueryResponse:
-        """Return a mocked RAG query response."""
+        """Return a mocked RAG query response; checks ``document_ids`` as the client does."""
+        if document_ids is not None:
+            check_document_ids(document_ids)
         source = RagSource(document_id="mock-doc-001", content="Mock source content.", score=0.95)
         return RagQueryResponse(answer=self._chat_response, sources=[source])
 

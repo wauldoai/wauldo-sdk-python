@@ -126,6 +126,8 @@ A direct key works on `api.wauldo.com`; a legacy RapidAPI key works on the Rapid
 
 With a direct key, `client.get_usage()` (`GET /v1/usage`) reports the account's requests this month (`used`, `limit`, `remaining`) and, on the free plans, today (`daily_used`, `daily_limit`, `daily_remaining`). `limit` is `None` on an unmetered plan.
 
+If the account belongs to an organization, `client.get_org_usage()` (`GET /v1/org/usage`) reports this month's requests of each member account (`total_used`, `accounts[].used`). The API operator's admin credential names the organization instead: `client.get_org_usage("org-id")` (without it, HTTP 400). A key of an account outside the organization, or naming another organization, gets HTTP 403.
+
 ## Usage
 
 ### Agents
@@ -292,7 +294,7 @@ for source in result.sources:
     print(f"{source.score:.2f}", source.content[:80])
 ```
 
-When the passages do not hold the answer, `answer` says that the documents lack the evidence instead of guessing. `get_grounded()` says whether the answer rests on the retrieved passages, and `get_confidence()` is the estimate, from 0 to 1, that those passages answer the question; `result.audit` holds the rest of the audit trail. A file (PDF, DOCX, image or text, 10 MB at most) goes through `client.upload_file("returns-policy.pdf", title="Returns policy")`: the server extracts its text. The server replaces the personal data it detects (emails, phone numbers, card numbers, IBANs, social security numbers) with placeholders before indexing; pass `pii_policy="keep"` to store the text as sent.
+When the passages do not hold the answer, `answer` says that the documents lack the evidence instead of guessing. `get_grounded()` says whether the answer rests on the retrieved passages, and `get_confidence()` is the estimate, from 0 to 1, that those passages answer the question; `result.audit` holds the rest of the audit trail. A file (PDF, DOCX, image or text, 10 MB at most) goes through `client.upload_file("returns-policy.pdf", title="Returns policy")`: the server extracts its text. The server replaces the personal data it detects (emails, phone numbers, card numbers, IBANs, social security numbers) with placeholders before indexing; pass `pii_policy="keep"` to store the text as sent. To ask only some documents, pass their ids: `client.rag_query("What is the refund policy?", document_ids=[doc.document_id])`; `result.audit.document_ids` echoes them.
 
 ### Chat and streaming
 

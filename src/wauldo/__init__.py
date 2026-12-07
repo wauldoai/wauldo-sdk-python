@@ -8,6 +8,7 @@ Client interfaces:
 - AgentClient / AsyncAgentClient — MCP server (stdio JSON-RPC) for reasoning, planning, tools
 """
 
+from .document_scope import MAX_DOCUMENT_IDS
 from .agents import (
     ALREADY_FINISHED_CONDITION,
     DEFAULT_WAIT_TIMEOUT_SEC,
@@ -58,6 +59,8 @@ from .exceptions import (
 from .http_client import HttpClient
 from .http_types import (
     ChatMessage as HttpChatMessage,
+    OrgAccountUsage,
+    OrgUsageResponse,
     UsageResponse,
 )
 from .http_types import (
@@ -103,7 +106,7 @@ from .task_verification import (
 )
 from .workflows import WorkflowsClient
 
-__version__ = "0.24.0"
+__version__ = "0.25.0"
 __all__ = [
     # Deployed agents + tasks
     "AgentsClient",
@@ -138,6 +141,7 @@ __all__ = [
     "DEFAULT_WAIT_TIMEOUT_SEC",
     "LONG_POLL_SEC",
     "MAX_WAIT_SEC",
+    "MAX_DOCUMENT_IDS",
     "STREAM_FALLBACK_TIMEOUT_SEC",
     "RETRY_STATUSES",
     "RETRY_STATUSES_IDEMPOTENT",
@@ -159,6 +163,8 @@ __all__ = [
     "EmbeddingResponse",
     "ModelList",
     "UsageResponse",
+    "OrgUsageResponse",
+    "OrgAccountUsage",
     "OrchestratorResponse",
     "RagAuditInfo",
     "RagQueryResponse",

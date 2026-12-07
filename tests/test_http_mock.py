@@ -232,6 +232,51 @@ def test_rag_query(mock_urlopen: MagicMock) -> None:
     assert resp.answer == "Rust is a systems language"
     assert len(resp.sources) == 1
     assert abs(resp.sources[0].score - 0.95) < 0.001
+    sent = json.loads(mock_urlopen.call_args[0][0].data)
+    assert "document_ids" not in sent
+
+
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_rag_query_sends_document_ids_and_reads_the_echo(mock_urlopen: MagicMock) -> None:
+    audit = {
+        "confidence": 0.9, "retrieval_path": "hybrid", "sources_evaluated": 1,
+        "sources_used": 1, "best_score": 0.9, "grounded": True,
+        "confidence_label": "high", "model": "m", "latency_ms": 5,
+        "document_ids": ["t::a"],
+    }
+    mock_urlopen.return_value = _mock_urlopen_response(
+        {"answer": "a", "sources": [], "audit": audit}
+    )
+    client = HttpClient(base_url="http://fake:3000", max_retries=1)
+    resp = client.rag_query("q", document_ids=["t::a"])
+    sent = json.loads(mock_urlopen.call_args[0][0].data)
+    assert sent["document_ids"] == ["t::a"]
+    assert resp.audit is not None and resp.audit.document_ids == ["t::a"]
+
+
+@pytest.mark.parametrize("ids", [[], "t::a", [object()], [f"t::{i}" for i in range(101)]])
+def test_rag_query_bad_document_ids_are_refused_before_sending(ids: object) -> None:
+    client = HttpClient(base_url="http://127.0.0.1:9", max_retries=1)
+    with pytest.raises(ValidationError):
+        client.rag_query("q", document_ids=ids)  # type: ignore[arg-type]
+
+
+def test_mock_rag_query_checks_document_ids_as_the_client_does() -> None:
+    from wauldo.mock_client import MockHttpClient
+
+    with pytest.raises(ValidationError):
+        MockHttpClient().rag_query("q", document_ids=[])
+    assert MockHttpClient().rag_query("q", document_ids=["t::a"]).answer
+
+
+def test_async_rag_query_bad_document_ids_are_refused_before_sending() -> None:
+    import asyncio
+
+    from wauldo.async_client import AsyncHttpClient
+
+    client = AsyncHttpClient(base_url="http://127.0.0.1:9")
+    with pytest.raises(ValidationError):
+        asyncio.run(client.rag_query("q", document_ids=[]))
 
 
 # ---------------------------------------------------------------------------
