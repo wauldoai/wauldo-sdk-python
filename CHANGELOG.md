@@ -4,6 +4,12 @@ All notable changes to the Wauldo Python SDK.
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-07
+
+### Fixed
+- `orchestrate_parallel` (sync and async) reads the event stream `/v1/orchestrator/parallel` answers and returns the run's output; it used to parse that stream as one JSON document and fail on every call. A failed run or a stream cut before its result raises `ServerError`.
+- `MockHttpClient.embeddings` reports `model="wauldo-lexical-hash-v1"`, like the server, instead of echoing the requested model.
+
 ## [0.25.0] - 2026-12-07
 
 ### Added

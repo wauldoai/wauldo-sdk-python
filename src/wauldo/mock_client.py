@@ -142,10 +142,11 @@ class MockHttpClient:
             yield word + " "
 
     def embeddings(self, input: Union[str, List[str]], model: str) -> EmbeddingResponse:
-        """Return mocked embedding vectors."""
+        """Return mocked embedding vectors. Like the server, ``model`` names what
+        computed them, not the requested model."""
         inputs = [input] if isinstance(input, str) else input
         data = [EmbeddingData(embedding=self._embeddings[i % len(self._embeddings)], index=i) for i in range(len(inputs))]
-        return EmbeddingResponse(data=data, model=model, usage=EmbeddingUsage(prompt_tokens=len(inputs), total_tokens=len(inputs)))
+        return EmbeddingResponse(data=data, model="wauldo-lexical-hash-v1", usage=EmbeddingUsage(prompt_tokens=len(inputs), total_tokens=len(inputs)))
 
     def rag_upload(self, content: str, filename: Optional[str] = None, timeout_ms: Optional[int] = None) -> RagUploadResponse:
         """Return a mocked upload response."""

@@ -11,8 +11,8 @@ from urllib.parse import quote
 
 from .async_transport import AsyncHttpTransport
 from ._auth import is_client_key
-from .exceptions import UnsupportedOperationError, ValidationError
-from .http_streaming import raise_for_stream_error
+from .exceptions import ServerError, UnsupportedOperationError, ValidationError, http_error_from_response
+from .http_streaming import raise_for_stream_error, transition_result
 from .http_types import (
     ChatRequest,
     ChatResponse,
@@ -288,9 +288,34 @@ class AsyncHttpClient:
         return OrchestratorResponse.model_validate_json(data)
 
     async def orchestrate_parallel(self, prompt: str) -> OrchestratorResponse:
-        """POST /v1/orchestrator/parallel"""
-        data = await self._request("POST", "/v1/orchestrator/parallel", {"prompt": prompt})
-        return OrchestratorResponse.model_validate_json(data)
+        """POST /v1/orchestrator/parallel -- reads the route's event stream (SSE)
+        to its terminal event and returns the run's output."""
+        import aiohttp
+
+        url = f"{self.base_url}/v1/orchestrator/parallel"
+        data = json.dumps({"prompt": prompt}).encode()
+        session = await self._transport._get_session()
+        # No total budget: the stream lasts as long as the run. ``timeout``
+        # bounds each wait for data instead.
+        ct = aiohttp.ClientTimeout(total=None, sock_read=self.timeout)
+        async with session.post(url, data=data, headers=self._headers(), timeout=ct) as resp:
+            if resp.status >= 400:
+                body = await resp.read()
+                raise http_error_from_response(
+                    url, resp.status, resp.reason or "", resp.headers, body.decode(errors="replace"),
+                )
+            buf = b""
+            async for chunk in resp.content.iter_any():
+                buf += chunk
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    line = raw.decode(errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    output = transition_result(line[5:].lstrip())
+                    if output is not None:
+                        return OrchestratorResponse(final_output=output)
+        raise ServerError("The orchestrator stream ended before its result arrived")
 
     async def fact_check(
         self,

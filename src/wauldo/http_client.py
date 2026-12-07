@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from ._auth import is_client_key
 from .exceptions import UnsupportedOperationError, ValidationError
-from .http_streaming import stream_chat_sse
+from .http_streaming import post_sse_final_output, stream_chat_sse
 from .http_transport import HttpTransport
 from .http_types import (
     ChatRequest,
@@ -392,9 +392,16 @@ class HttpClient:
         return VerifyCitationResponse.model_validate_json(data)
 
     def orchestrate_parallel(self, prompt: str) -> OrchestratorResponse:
-        """POST /v1/orchestrator/parallel -- Run all 4 specialists in parallel."""
-        data = self._request("POST", "/v1/orchestrator/parallel", {"prompt": prompt})
-        return OrchestratorResponse.model_validate_json(data)
+        """POST /v1/orchestrator/parallel -- Run all 4 specialists in parallel.
+
+        The route answers a stream of state transitions (SSE); this reads it to
+        its terminal event and returns the run's output. Raises ``ServerError``
+        when the run fails or the stream is cut before its result.
+        """
+        url = f"{self.base_url}/v1/orchestrator/parallel"
+        data = json.dumps({"prompt": prompt}).encode()
+        output = post_sse_final_output(url, data, self._headers(), self.timeout)
+        return OrchestratorResponse(final_output=output)
 
     # ── Convenience helpers ──────────────────────────────────────────────
 

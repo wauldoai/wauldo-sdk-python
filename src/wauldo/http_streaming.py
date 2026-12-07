@@ -5,7 +5,7 @@ from __future__ import annotations
 import codecs
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Optional
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -72,6 +72,87 @@ def _parse_sse_stream(resp: object) -> Iterator[str]:
     remaining = decoder.decode(b"", final=True)
     if remaining:
         buffer += remaining
+
+
+def _iter_sse_payloads(resp: object) -> Iterator[str]:
+    """Yield the payload of each ``data:`` line of an SSE response.
+
+    Bytes are decoded incrementally, so a multi-byte character split across
+    two reads comes out whole. Stops at ``[DONE]`` or at the end of the body.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    buffer = ""
+    # ``read1`` returns what has arrived; ``read(n)`` would wait for n bytes or
+    # the end of the body, and hand over a short event only when the stream closes.
+    read = getattr(resp, "read1", None) or resp.read  # type: ignore[attr-defined]
+    for raw_chunk in iter(lambda: read(4096), b""):
+        buffer += decoder.decode(raw_chunk)
+        while "\n" in buffer:
+            line, buffer = buffer.split("\n", 1)
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].lstrip()
+            if payload == "[DONE]":
+                return
+            yield payload
+
+
+def transition_result(payload: str) -> Optional[str]:
+    """Read one state-transition event of an orchestrator stream.
+
+    Returns the run's output when the event is the terminal ``Done``, ``None``
+    for a progress event, and raises ``ServerError`` on the terminal ``Error``.
+    """
+    try:
+        event = json.loads(payload)
+    except json.JSONDecodeError:
+        logger.warning("Malformed SSE event skipped: %s", payload[:100])
+        return None
+    if not isinstance(event, dict):
+        return None
+    state = event.get("state_name")
+    if state == "Done":
+        return str(event.get("raw_output") or "")
+    if state == "Error":
+        message = event.get("raw_output") or event.get("condition") or "The orchestrator run failed"
+        raise ServerError(str(message), data=event)
+    return None
+
+
+def final_output_from_transitions(payloads: Iterable[str]) -> str:
+    """The output carried by the ``Done`` event of an orchestrator stream.
+
+    A stream that ends without ``Done`` or ``Error`` was cut: that is an error,
+    not an empty result.
+    """
+    for payload in payloads:
+        output = transition_result(payload)
+        if output is not None:
+            return output
+    raise ServerError("The orchestrator stream ended before its result arrived")
+
+
+def post_sse_final_output(
+    url: str,
+    data: bytes,
+    headers: dict[str, str],
+    timeout: int,
+) -> str:
+    """POST to an orchestrator SSE route and return its final output."""
+    http_req = Request(url, data=data, headers=headers, method="POST")
+    try:
+        resp = urlopen(http_req, timeout=timeout)
+    except HTTPError as e:
+        body = e.read().decode(errors="replace")
+        raise http_error_from_response(e.url, e.code, e.reason, e.headers, body) from e
+    except Exception as e:
+        raise AgentConnectionError(f"Streaming request failed: {e}") from e
+
+    try:
+        return final_output_from_transitions(_iter_sse_payloads(resp))
+    finally:
+        resp.close()
 
 
 def raise_for_stream_error(parsed: object) -> None:
