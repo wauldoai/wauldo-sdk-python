@@ -114,7 +114,7 @@ from .task_verification import (
 )
 from .workflows import WorkflowsClient
 
-__version__ = "0.26.0"
+__version__ = "0.27.0"
 __all__ = [
     # Deployed agents + tasks
     "AgentsClient",

@@ -212,27 +212,9 @@ class AsyncHttpClient:
         request over 10 MB once encoded as JSON, raises ``ValidationError``
         before anything is sent.
         """
-        if not content.strip():
-            raise ValidationError("Content cannot be empty", field="content")
-        body: dict[str, Any] = {"content": content}
-        if filename:
-            body["filename"] = filename
-        if pii_policy is not None:
-            body["pii_policy"] = check_pii_policy(pii_policy)
-        metadata: dict[str, Any] = {}
-        checked_tags = check_tags(tags) if tags is not None else []
-        if checked_tags:
-            metadata["tags"] = checked_tags
-        checked_groups = check_access_groups(access_groups) if access_groups is not None else []
-        if checked_groups:
-            metadata["access_groups"] = checked_groups
-        if source_url and source_url.strip():
-            metadata["source_url"] = source_url
-        if metadata:
-            body["metadata"] = metadata
+        body = encode_text_upload(content, filename, pii_policy, tags, access_groups, source_url)
         data = await self._transport.execute(
-            "POST", f"{self.base_url}/v1/upload", data=encode_text_upload(body),
-            timeout_ms=timeout_ms,
+            "POST", f"{self.base_url}/v1/upload", data=body, timeout_ms=timeout_ms,
         )
         return RagUploadResponse.model_validate_json(data)
 
@@ -252,21 +234,12 @@ class AsyncHttpClient:
         or empty file, or a request over 10 MB (file name and form fields
         included), raises ``ValidationError`` before anything is sent.
         """
-        fields: dict[str, str] = {}
-        if title:
-            fields["title"] = title
-        if pii_policy is not None:
-            fields["pii_policy"] = check_pii_policy(pii_policy)
-        checked_tags = check_tags(tags) if tags is not None else []
-        if checked_tags:
-            fields["tags"] = ",".join(checked_tags)
-        checked_groups = check_access_groups(access_groups) if access_groups is not None else []
-        if checked_groups:
-            fields["access_groups"] = ",".join(checked_groups)
         # Read and encoded off the event loop (up to 10 MB). The multipart
         # Content-Type goes with this request only: other requests of this
         # client keep sending JSON while the upload is in flight.
-        body, content_type = await asyncio.to_thread(encode_upload_file, file_path, fields)
+        body, content_type = await asyncio.to_thread(
+            encode_upload_file, file_path, title, pii_policy, tags, access_groups,
+        )
         data = await self._transport.execute(
             "POST", f"{self.base_url}/v1/upload-file", data=body,
             timeout_ms=timeout_ms, content_type=content_type,

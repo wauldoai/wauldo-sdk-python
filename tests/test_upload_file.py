@@ -214,6 +214,24 @@ def test_async_upload_does_not_leak_its_content_type_to_concurrent_requests(monk
     assert by_path["upload-file"]["Authorization"] == "Bearer k"
 
 
+def test_both_clients_send_the_form_one_function_builds(base_url, pdf, monkeypatch):
+    import wauldo.async_client as async_module
+    import wauldo.http_rag as sync_module
+
+    def built(*args):
+        return repr(args).encode(), "multipart/form-data; boundary=x"
+
+    monkeypatch.setattr(sync_module, "encode_upload_file", built)
+    monkeypatch.setattr(async_module, "encode_upload_file", built)
+    fields = dict(pii_policy="keep", tags=["rh"], access_groups=["finance"])
+    expected = built(pdf, "Q3", "keep", ["rh"], ["finance"])[0]
+    HttpClient(base_url=base_url).upload_file(pdf, "Q3", **fields)
+    assert _Handler.requests[-1]["body"] == expected
+    client, session = _async_client(monkeypatch)
+    asyncio.run(client.upload_file(pdf, "Q3", **fields))
+    assert session.sent[-1]["body"] == expected
+
+
 def test_async_upload_uses_the_safe_encoder(monkeypatch, tmp_path):
     client, session = _async_client(monkeypatch)
     path = tmp_path / 'été "q3".pdf'

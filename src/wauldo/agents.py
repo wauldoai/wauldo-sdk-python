@@ -393,12 +393,19 @@ class AgentsClient(_HitlMixin):
         self,
         agent_id: str,
         *,
+        name: Optional[str] = None,
         description: Optional[str] = None,
         wauldo_toml: Optional[str] = None,
         preset: Optional[str] = None,
     ) -> Agent:
-        """PATCH /v1/agents/:id — partial update."""
+        """PATCH /v1/agents/:id — partial update.
+
+        ``name`` renames the agent, which keeps its id; a name another agent
+        of the account holds is refused (HTTP 409).
+        """
         patch: Dict[str, Any] = {}
+        if name is not None:
+            patch["name"] = name
         if description is not None:
             patch["description"] = description
         if wauldo_toml is not None:

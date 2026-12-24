@@ -94,6 +94,44 @@ def test_async_rag_upload_limit_counts_encoded_bytes_at_the_boundary(monkeypatch
     assert len(rec.sent) == 1
 
 
+def test_both_clients_send_the_body_one_function_builds(monkeypatch):
+    # The bytes on the wire, as the clients sent them before they shared the function.
+    full = dict(
+        filename="a.md", pii_policy="keep", tags=["RH", " contrat "],
+        access_groups=["Finance"], source_url=" https://example.com/r ",
+    )
+    wire = [
+        b'{"content": "text"}',
+        b'{"content": "caf\xc3\xa9", "filename": "a.md", "pii_policy": "keep", "metadata": '
+        b'{"tags": ["RH", " contrat "], "access_groups": ["Finance"], '
+        b'"source_url": " https://example.com/r "}}',
+        b'{"content": "text"}',
+    ]
+    blank = dict(filename="", tags=[], access_groups=[], source_url="  ")
+    sync, sync_sent = _sync_client()
+    asynchronous, async_sent = _async_client(monkeypatch)
+    for content, fields in [("text", {}), ("café", full), ("text", blank)]:
+        sync.rag_upload(content, **fields)
+        asyncio.run(asynchronous.rag_upload(content, **fields))
+    assert sync_sent.sent == wire
+    assert async_sent.sent == wire
+
+    # One builder: what it returns is what each client sends, whatever the arguments.
+    import wauldo.async_client as async_module
+    import wauldo.http_rag as sync_module
+
+    def built(*args):
+        return repr(args).encode()
+
+    monkeypatch.setattr(sync_module, "encode_text_upload", built)
+    monkeypatch.setattr(async_module, "encode_text_upload", built)
+    expected = built("café", "a.md", "keep", ["RH", " contrat "], ["Finance"], " https://example.com/r ")
+    sync.rag_upload("café", **full)
+    asyncio.run(asynchronous.rag_upload("café", **full))
+    assert sync_sent.sent[-1] == expected
+    assert async_sent.sent[-1] == expected
+
+
 def test_async_rag_upload_sends_the_source_of_the_text(monkeypatch):
     client, rec = _async_client(monkeypatch)
     asyncio.run(client.rag_upload("text", source_url="https://example.com/refunds"))

@@ -6,9 +6,12 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .exceptions import ValidationError
+from .pii import check_pii_policy
+from .rag_access import check_access_groups
+from .rag_filters import check_tags
 
 #: Largest upload the server reads (10 MB). The limit counts the whole
 #: request (the file, its name and the form fields), so the file itself must
@@ -34,11 +37,29 @@ def read_upload_file(file_path: str) -> bytes:
         return f.read()
 
 
-def encode_upload_file(file_path: str, fields: Dict[str, str]) -> Tuple[bytes, str]:
-    """The body and ``Content-Type`` of the upload of ``file_path`` with
-    ``fields``; :class:`ValidationError` when the file is refused by
-    :func:`read_upload_file`, or when the encoded request is larger than
+def encode_upload_file(
+    file_path: str,
+    title: Optional[str] = None,
+    pii_policy: Optional[str] = None,
+    tags: Optional[List[str]] = None,
+    access_groups: Optional[List[str]] = None,
+) -> Tuple[bytes, str]:
+    """The body and ``Content-Type`` of the upload of ``file_path``
+    (``POST /v1/upload-file``), as the sync and the async client send it;
+    :class:`ValidationError` when a field is refused by its check, the file
+    by :func:`read_upload_file`, or when the encoded request is larger than
     :data:`MAX_UPLOAD_FILE_SIZE` (the server would refuse it unread)."""
+    fields: Dict[str, str] = {}
+    if title:
+        fields["title"] = title
+    if pii_policy is not None:
+        fields["pii_policy"] = check_pii_policy(pii_policy)
+    checked_tags = check_tags(tags) if tags is not None else []
+    if checked_tags:
+        fields["tags"] = ",".join(checked_tags)
+    checked_groups = check_access_groups(access_groups) if access_groups is not None else []
+    if checked_groups:
+        fields["access_groups"] = ",".join(checked_groups)
     data = read_upload_file(file_path)
     body, content_type = encode_multipart(os.path.basename(file_path), data, fields)
     if len(body) > MAX_UPLOAD_FILE_SIZE:
@@ -50,10 +71,18 @@ def encode_upload_file(file_path: str, fields: Dict[str, str]) -> Tuple[bytes, s
     return body, content_type
 
 
-def encode_text_upload(body: Dict[str, Any]) -> bytes:
-    """The JSON body of a text upload, exactly as it is sent;
-    :class:`ValidationError` when it is larger than
-    :data:`MAX_UPLOAD_FILE_SIZE`.
+def encode_text_upload(
+    content: str,
+    filename: Optional[str] = None,
+    pii_policy: Optional[str] = None,
+    tags: Optional[List[str]] = None,
+    access_groups: Optional[List[str]] = None,
+    source_url: Optional[str] = None,
+) -> bytes:
+    """The JSON body of a text upload (``POST /v1/upload``), exactly as the
+    sync and the async client send it; :class:`ValidationError` when the
+    text is empty, a field is refused by its check, or the body is larger
+    than :data:`MAX_UPLOAD_FILE_SIZE`.
 
     The server's limit counts the bytes of the request, not the characters
     of the text. The body is UTF-8 JSON, as the TypeScript and Rust SDKs
@@ -61,6 +90,24 @@ def encode_text_upload(body: Dict[str, Any]) -> bytes:
     take 6 to 12 and refuse texts the other SDKs accept), so a text of a
     few million characters can still be over the limit while its length
     looks well under it."""
+    if not content.strip():
+        raise ValidationError("Content cannot be empty", field="content")
+    body: Dict[str, Any] = {"content": content}
+    if filename:
+        body["filename"] = filename
+    if pii_policy is not None:
+        body["pii_policy"] = check_pii_policy(pii_policy)
+    metadata: Dict[str, Any] = {}
+    checked_tags = check_tags(tags) if tags is not None else []
+    if checked_tags:
+        metadata["tags"] = checked_tags
+    checked_groups = check_access_groups(access_groups) if access_groups is not None else []
+    if checked_groups:
+        metadata["access_groups"] = checked_groups
+    if source_url and source_url.strip():
+        metadata["source_url"] = source_url
+    if metadata:
+        body["metadata"] = metadata
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     if len(data) > MAX_UPLOAD_FILE_SIZE:
         raise ValidationError(

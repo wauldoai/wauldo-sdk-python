@@ -384,6 +384,8 @@ class ClaimResult(BaseModel):
 
     text: str
     claim_type: str
+    # ``verified``, or ``weak`` once every claim was fully checked (no
+    # ``support_check_warning``); never with ``conflicting_sources``.
     supported: bool
     confidence: float
     confidence_label: str

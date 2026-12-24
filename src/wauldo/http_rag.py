@@ -67,7 +67,9 @@ class RagMethods:
                 comma. ``None``: every question reads it.
             source_url: Where the text comes from (a URL or any reference).
                 Answers cite the document's passages under it, in place of
-                the file name. Blank or ``None``: not sent.
+                the file name. Blank or ``None``: not sent. At most 2,048
+                characters, without a control character (400 from the
+                server otherwise).
 
         Returns:
             ``RagUploadResponse`` with document_id and chunks_count.
@@ -76,27 +78,9 @@ class RagMethods:
             ValidationError: If content is empty, or the encoded request
                 exceeds 10 MB (checked before anything is sent).
         """
-        if not content.strip():
-            raise ValidationError("Content cannot be empty", field="content")
-        body: dict[str, Any] = {"content": content}
-        if filename:
-            body["filename"] = filename
-        if pii_policy is not None:
-            body["pii_policy"] = check_pii_policy(pii_policy)
-        metadata: dict[str, Any] = {}
-        checked_tags = check_tags(tags) if tags is not None else []
-        if checked_tags:
-            metadata["tags"] = checked_tags
-        checked_groups = check_access_groups(access_groups) if access_groups is not None else []
-        if checked_groups:
-            metadata["access_groups"] = checked_groups
-        if source_url and source_url.strip():
-            metadata["source_url"] = source_url
-        if metadata:
-            body["metadata"] = metadata
+        body = encode_text_upload(content, filename, pii_policy, tags, access_groups, source_url)
         raw = self._transport.execute(
-            "POST", f"{self.base_url}/v1/upload", data=encode_text_upload(body),
-            timeout_ms=timeout_ms,
+            "POST", f"{self.base_url}/v1/upload", data=body, timeout_ms=timeout_ms,
         )
         return RagUploadResponse.model_validate_json(raw)
 
@@ -133,18 +117,7 @@ class RagMethods:
             ValidationError: If the file is missing or empty, the request
                 would exceed 10 MB, or ``pii_policy`` is unknown.
         """
-        fields: dict[str, str] = {}
-        if title:
-            fields["title"] = title
-        if pii_policy is not None:
-            fields["pii_policy"] = check_pii_policy(pii_policy)
-        checked_tags = check_tags(tags) if tags is not None else []
-        if checked_tags:
-            fields["tags"] = ",".join(checked_tags)
-        checked_groups = check_access_groups(access_groups) if access_groups is not None else []
-        if checked_groups:
-            fields["access_groups"] = ",".join(checked_groups)
-        body, content_type = encode_upload_file(file_path, fields)
+        body, content_type = encode_upload_file(file_path, title, pii_policy, tags, access_groups)
         raw = self._transport.execute(
             "POST", f"{self.base_url}/v1/upload-file", data=body,
             timeout_ms=timeout_ms, content_type=content_type,

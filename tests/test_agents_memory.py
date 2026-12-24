@@ -183,6 +183,17 @@ def test_agents_update_only_sends_provided_fields(server):
     assert body == {"description": "new"}
 
 
+def test_agents_update_name_renames(server):
+    url, handler = server
+    handler.responses["PATCH /v1/agents/id1"] = (
+        200,
+        {"id": "id1", "tenant_id": "t", "name": "new-name", "wauldo_toml": "[agent]"},
+    )
+    agent = AgentsClient(base_url=url).update("id1", name="new-name")
+    assert handler.requests[0]["body"] == {"name": "new-name"}
+    assert agent.name == "new-name"
+
+
 def test_agents_delete_returns_none(server):
     url, handler = server
     handler.responses["DELETE /v1/agents/xyz"] = (204, None)
