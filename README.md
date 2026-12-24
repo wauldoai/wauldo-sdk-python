@@ -22,8 +22,7 @@
 <p align="center">
   <a href="https://wauldo.com/docs">Docs</a> ·
   <a href="https://wauldo.com/leaderboard">Benchmarks</a> ·
-  <a href="https://wauldo.com/pricing">Pricing</a> ·
-  <a href="https://rapidapi.com/binnewzzin/api/smart-rag-api">Legacy RapidAPI key</a>
+  <a href="https://wauldo.com/pricing">Pricing</a>
 </p>
 
 <p align="center"><sub>Python 3.9+ · typed · one runtime dependency (pydantic v2) · MIT</sub></p>
@@ -66,7 +65,7 @@ numerical_mismatch - Returns are accepted within 14 days of purchase.
 
 The source says 14 days and the claim says 60: the claim is rejected, the recommended action is to block it, and the reason comes with the passage that contradicts it.
 
-**Then run an agent.** A run is checked against the documents you uploaded, so the sample uploads the policy first.
+**Then run an agent** (paid plans, see [pricing](https://wauldo.com/pricing)). A run is checked against the documents you uploaded, so the sample uploads the policy first.
 
 ```python
 from wauldo import AgentsClient, HttpClient
@@ -99,28 +98,16 @@ if task.verification:  # None when the run failed before it was verified
 
 ## Authentication
 
-| Key | Base URL | How it is sent | Clients |
-|---|---|---|---|
-| Direct API key | `https://api.wauldo.com` | `api_key=`, sent as `Authorization: Bearer` | every client |
-| Legacy RapidAPI key | `https://smart-rag-api.p.rapidapi.com` | `headers=`: `X-RapidAPI-Key` and `X-RapidAPI-Host` | `HttpClient` only |
+One direct API key works with every client, on `https://api.wauldo.com`: pass it as `api_key=`, sent as `Authorization: Bearer`.
 
 ```python
 from wauldo import AgentsClient, HttpClient
 
-# RapidAPI key: the RapidAPI host and its two headers.
-client = HttpClient(
-    base_url="https://smart-rag-api.p.rapidapi.com",
-    headers={
-        "X-RapidAPI-Key": "YOUR_RAPIDAPI_KEY",
-        "X-RapidAPI-Host": "smart-rag-api.p.rapidapi.com",
-    },
-)
-# Direct API key: the same key for every client.
 client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
 agents = AgentsClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
 ```
 
-A direct key works on `api.wauldo.com`; a legacy RapidAPI key works on the RapidAPI host only. Every client defaults to `http://localhost:3000`, so pass `base_url` each time. Plans and limits are on the [pricing page](https://wauldo.com/pricing).
+Every client defaults to `http://localhost:3000`, so pass `base_url` each time. Plans and limits are on the [pricing page](https://wauldo.com/pricing).
 
 `AgentsClient`, `MemoryClient`, `WorkflowsClient` and `HistoryClient` also take `tenant=` for legacy `tig_live_` credentials. For a managed `wld_live_` key, the SDK omits that override and the server derives the account from the key. `POST /v1/embeddings` is not available to managed client keys; the Python client raises `UnsupportedOperationError` (a `ServerError` with code 403) before sending that request.
 
@@ -230,10 +217,12 @@ if task.status == "failed":
 | `invalid_preset` | The agent names a workflow preset that does not exist | Fix the agent |
 | `invalid_agent_config` | The agent's inline workflow could not be loaded | Fix the agent |
 | `input_too_large` | The request is too large for the model | Shorten the prompt or use fewer or smaller documents |
+| `input_refused` | The model provider's content filter refused the request | Rephrase it: the same request is refused again. It still counts against your quota |
 | `rate_limited` | The model service is saturated | Retry in a few minutes |
-| `timeout` | The run did not finish within its time limit | Retry, or simplify the request |
+| `timeout` | The run did not finish within its time limit | Retry, or simplify the request. If a model call got no answer, the request does not count against your quota; if the run as a whole ran out of time, it does |
 | `model_unavailable` | The model service is temporarily unavailable | Retry later |
-| `run_failed` | The run failed for another reason | Retry later |
+| `sources_unavailable` | Your documents could not be read, so no answer was given | Retry later: the request does not count against your quota |
+| `run_failed` | The run failed for another reason | Retry in a few minutes; if it keeps failing, contact support with the run's id: the task id, the workflow execution id, or the X-Trace-Id of the request that ran it |
 
 New codes may be added: handle an unknown one like `run_failed`. An error that does not start with a code (a task cancelled after 7 days without an approval decision) has `code` set to `None` and the whole error in `message`.
 
@@ -244,7 +233,6 @@ New codes may be added: handle an unknown one like `run_failed`. An error that d
 ```python
 from wauldo import HttpClient
 
-# With a RapidAPI key, build the client as in the Quickstart.
 client = HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY")
 
 result = client.fact_check(
@@ -294,7 +282,9 @@ for source in result.sources:
     print(f"{source.score:.2f}", source.content[:80])
 ```
 
-When the passages do not hold the answer, `answer` says that the documents lack the evidence instead of guessing. `get_grounded()` says whether the answer rests on the retrieved passages, and `get_confidence()` is the estimate, from 0 to 1, that those passages answer the question; `result.audit` holds the rest of the audit trail. A file (PDF, DOCX, image or text, 10 MB at most) goes through `client.upload_file("returns-policy.pdf", title="Returns policy")`: the server extracts its text. The server replaces the personal data it detects (emails, phone numbers, card numbers, IBANs, social security numbers) with placeholders before indexing; pass `pii_policy="keep"` to store the text as sent. To ask only some documents, pass their ids: `client.rag_query("What is the refund policy?", document_ids=[doc.document_id])`; `result.audit.document_ids` echoes them.
+When the passages do not hold the answer, `answer` says that the documents lack the evidence instead of guessing. `get_grounded()` says whether the answer rests on the retrieved passages, and `get_confidence()` is the estimate, from 0 to 1, that those passages answer the question; `result.audit` holds the rest of the audit trail. In it, `sources_conflicts` lists passages that give two figures for the same thing, on a sentence the answer repeats from one of them or in which it gives both: two sentences to read, not a ruling (`None`: none was found, not that your documents agree), and `degraded` is `True` when the estimate was read by a simpler reader than usual (`reading_method` and `degradation_reason` say which and why). A file (PDF, DOCX, image or text, 10 MB at most) goes through `client.upload_file("returns-policy.pdf", title="Returns policy")`: the server extracts its text. The server replaces the personal data it detects (emails, phone numbers, card numbers, IBANs, social security numbers) with placeholders before indexing; pass `pii_policy="keep"` to store the text as sent. To ask only some documents, pass their ids: `client.rag_query("What is the refund policy?", document_ids=[doc.document_id])`; `result.audit.document_ids` echoes them. For a follow-up question, pass the conversation before it: `client.rag_query("And for the Pro plan?", messages=[{"role": "user", "content": "How much is Starter?"}, {"role": "assistant", "content": "Starter costs 9 euros."}])`; the server rewrites the question to stand alone, then searches and answers that rewrite, and `result.audit.standalone_query` shows the rewrite. To search a part of your documents by subject or date, tag them at upload (`client.rag_upload(text, tags=["hr", "contracts"])`, or `tags=` on `upload_file`) and pass filters: `client.rag_query("What is the notice period?", filters={"tags": ["hr"], "indexed_from": "2025-01-01"})` searches only the documents carrying one of the tags, first indexed on or after that day (`indexed_before` ends the range, excluded); `result.audit.documents_matched` counts the documents selected. To cite a pasted text under the place it comes from, pass it at upload: `client.rag_upload(text, source_url="https://example.com/refunds")`.
+
+To let each of your users read only some documents, give each document the groups allowed to read it (`client.rag_upload(text, access_groups=["hr"])`, or `access_groups=` on `upload_file`; `client.set_document_access(doc_id, ["hr", "management"])` changes them later, `[]` opens the document to everyone) and pass the groups of the person asking: `client.rag_query("What is the notice period?", access=["hr"])` reads only the documents without groups and those allowing one of these. Your application says who belongs to which group; a question without `access` reads every document, and `access=[]` is a person in no group. Chat and agent runs take the same groups: `ChatRequest(..., access=["hr"])` and `agents.run(agent_id, text, access=["hr"])` (also on `run_and_wait`) read, and check their answer against, only the documents open to that person.
 
 ### Chat and streaming
 
@@ -336,6 +326,7 @@ All are imported from `wauldo`. The first three take `base_url`, `api_key` and `
 ### Language-specific notes
 
 - The clients are synchronous and built on the standard library, with no HTTP dependency. The package exports no asynchronous HTTP client.
+- `get_insights`, `get_analytics` and `get_analytics_traffic` exist only on the asynchronous client, `wauldo.async_client.AsyncHttpClient` (needs `pip install aiohttp`): neither `HttpClient`, `MockHttpClient` nor the TypeScript and Rust SDKs have them, and the two analytics methods need an administrator credential.
 - `HttpClient` and `AgentsClient` keep their HTTPS connections open between calls: reuse one client, and close its connections with `client.close()` or a `with` block when you are done (`with HttpClient(base_url="https://api.wauldo.com", api_key="YOUR_API_KEY") as client:`). The client stays usable after `close()`; without it, the connections close when the garbage collector frees the client.
 - Responses are typed (`py.typed` is shipped): pydantic models from `HttpClient`, dataclasses from `AgentsClient`.
 - Optional OpenAI middleware: `pip install 'wauldo[openai]'`, then `wauldo.openai.with_verification(client, wauldo_api_key="YOUR_API_KEY")` wraps an OpenAI client so that each completion carries a `.wauldo` attribute with its `verdict` and `support_score`.

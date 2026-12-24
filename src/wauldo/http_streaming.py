@@ -8,9 +8,10 @@ import logging
 from collections.abc import Iterable, Iterator
 from typing import Optional
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from .exceptions import AgentConnectionError, ServerError, http_error_from_response
+from .http_pool import urlopen
 
 logger = logging.getLogger("wauldo")
 

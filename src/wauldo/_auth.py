@@ -11,5 +11,5 @@ def is_client_key(api_key: str | None) -> bool:
 
 
 def may_forward_tenant(api_key: str | None, tenant: str | None) -> bool:
-    """Legacy tenant overrides are for proxy/TIG credentials, never client keys."""
+    """Legacy tenant overrides are for `tig_live_` credentials, never client keys."""
     return bool(tenant) and not is_client_key(api_key)

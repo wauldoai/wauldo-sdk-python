@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 
 from ._auth import may_forward_tenant
 from .exceptions import HttpError, http_error_from_response
+from .http_pool import urlopen
 
 #: Max bytes the client will accept from a single response. Protects against
 #: hostile or misbehaving servers that try to stream gigabytes.
@@ -86,7 +87,7 @@ class MemoryClient:
             method=method,
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urlopen(req, timeout=self.timeout) as resp:
                 if resp.status == 204:
                     return None
                 raw = _bounded_read(resp)

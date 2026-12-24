@@ -74,6 +74,13 @@ class Agent:
     created_at: int
     updated_at: int
     preset: Optional[str] = None
+    #: The inline workflow given when the agent was created, as a JSON string.
+    #: Once the agent has revisions, the active one is what runs.
+    custom_preset_json: Optional[str] = None
+    #: Highest revision number given so far; 0: the agent has no revision.
+    head_rev: int = 0
+    #: The revision the agent runs; 0 when it has none.
+    active_rev: int = 0
     _extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -91,6 +98,9 @@ class Agent:
             created_at=d.get("created_at", 0),
             updated_at=d.get("updated_at", 0),
             preset=d.get("preset"),
+            custom_preset_json=d.get("custom_preset_json"),
+            head_rev=d.get("head_rev", 0),
+            active_rev=d.get("active_rev", 0),
             _extra=extra,
         )
 
@@ -388,6 +398,15 @@ class StateTransition:
     cache_hit: bool
     to_state: Optional[str] = None
     validation_notes: List[str] = field(default_factory=list)
+    #: The model that answered this state; ``None`` when no model was called.
+    model: Optional[str] = None
+    #: Temperature and seed the model was called with, when they were set.
+    temperature: Optional[float] = None
+    seed: Optional[int] = None
+    #: The tool calls of this state, in order: each a dict with ``tool``,
+    #: ``args``, ``success``, ``duration_ms``, ``args_truncated`` and, on a
+    #: failure, ``error``. Empty when the state called no tool.
+    tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     _extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
@@ -437,5 +456,9 @@ class StateTransition:
             cache_hit=bool(d.get("cache_hit", False)),
             to_state=d.get("to_state"),
             validation_notes=list(d.get("validation_notes", [])),
+            model=d.get("model"),
+            temperature=d.get("temperature"),
+            seed=d.get("seed"),
+            tool_calls=list(d.get("tool_calls", [])),
             _extra=extra,
         )

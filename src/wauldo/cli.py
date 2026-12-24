@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import time
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 # handle windows console encoding
 if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
@@ -75,6 +75,41 @@ def _output(data: dict, args: argparse.Namespace) -> None:
             print(f"{key}: {val}")
 
 
+def _tags_of(raw: Optional[str]) -> Optional[List[str]]:
+    """``--tags rh,contrat`` as a list; ``None`` when absent or blank."""
+    if not raw:
+        return None
+    tags = [t.strip() for t in raw.split(",") if t.strip()]
+    return tags or None
+
+
+def _groups_of(raw: Optional[str]) -> Optional[List[str]]:
+    """``--groups rh,finance`` as a list; ``None`` when absent. A value that
+    names no group (``""``) is ``[]``, never "absent": for a question it is a
+    person in no group, who reads only the open documents."""
+    if raw is None:
+        return None
+    return [g.strip() for g in raw.split(",") if g.strip()]
+
+
+def _upload_groups_of(raw: Optional[str]) -> Optional[List[str]]:
+    """``--access-groups`` as a list; exits when it names no group, which
+    would otherwise store the document open to every question."""
+    groups = _groups_of(raw)
+    if groups == []:
+        print("error: --access-groups names no group", file=sys.stderr)
+        sys.exit(2)
+    return groups
+
+
+# Sent as files for the server to extract (`/v1/upload-file`); anything else
+# is read here as UTF-8 text.
+_FILE_UPLOADS = (
+    ".pdf", ".docx", ".doc", ".xlsx", ".xlsm", ".xls", ".pptx",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp",
+)
+
+
 def cmd_upload(args: argparse.Namespace) -> None:
     client = _get_client(args)
     path = args.file
@@ -83,15 +118,21 @@ def cmd_upload(args: argparse.Namespace) -> None:
         print(f"error: file not found: {path}", file=sys.stderr)
         sys.exit(1)
 
+    tags = _tags_of(args.tags)
+    groups = _upload_groups_of(args.access_groups)
     t0 = time.time()
 
     ext = os.path.splitext(path)[1].lower()
-    if ext in (".pdf", ".docx", ".doc", ".png", ".jpg", ".jpeg"):
-        resp = client.upload_file(file_path=path, title=args.title)
+    if ext in _FILE_UPLOADS:
+        resp = client.upload_file(
+            file_path=path, title=args.title, tags=tags, access_groups=groups
+        )
     else:
         with open(path, "r", encoding="utf-8") as f:
             content = f.read()
-        resp = client.rag_upload(content=content, filename=os.path.basename(path))
+        resp = client.rag_upload(
+            content=content, filename=os.path.basename(path), tags=tags, access_groups=groups
+        )
 
     elapsed = time.time() - t0
 
@@ -112,14 +153,16 @@ def cmd_query(args: argparse.Namespace) -> None:
     client = _get_client(args)
 
     t0 = time.time()
-    resp = client.rag_query(query=args.question, top_k=args.top_k)
+    resp = client.rag_query(
+        query=args.question, top_k=args.top_k, access=_groups_of(args.groups)
+    )
     elapsed = time.time() - t0
 
     confidence = resp.get_confidence()
     grounded = resp.get_grounded()
 
     if getattr(args, "json", False):
-        d = resp.model_dump()
+        d = resp.model_dump(by_alias=True)
         d["latency_s"] = round(elapsed, 2)
         print(json.dumps(d, indent=2, ensure_ascii=False))
         return
@@ -188,7 +231,13 @@ def cmd_guard(args: argparse.Namespace) -> None:
         print(f"  {mark} {claim.text}")
         if claim.reason:
             print(f"    reason: {claim.reason}")
+        if claim.conflicting_evidence:
+            print(f"    conflicting source: {claim.conflicting_evidence}")
+        if claim.caveat:
+            print(f"    caveat: {claim.caveat}")
 
+    if resp.support_check_warning:
+        print(f"\n  warning: {resp.support_check_warning}")
     print()
     print(f"Mode: {resp.mode} | Confidence: {resp.confidence:.2f} | Latency: {elapsed:.1f}s")
 
@@ -207,15 +256,27 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     # upload
     p_upload = sub.add_parser("upload", help="upload a document for RAG indexing")
-    p_upload.add_argument("file", help="path to document (PDF, DOCX, TXT, etc.)")
+    p_upload.add_argument("file", help="path to document (PDF, DOCX, XLSX, PPTX, TXT, etc.)")
     p_upload.add_argument("--title", help="document title")
-    # Accepted so existing scripts keep working; the server stores no tags.
-    p_upload.add_argument("--tags", help="ignored (documents are not tagged)")
+    p_upload.add_argument(
+        "--tags", help="comma-separated tags, for `filters` of a query (e.g. hr,contracts)"
+    )
+    p_upload.add_argument(
+        "--access-groups",
+        help="comma-separated groups allowed to read the document (e.g. hr,finance); "
+        "default: every question reads it",
+    )
 
     # query
     p_query = sub.add_parser("query", help="ask a question against uploaded docs")
     p_query.add_argument("question", help="your question")
-    p_query.add_argument("--top-k", type=int, default=5, help="number of sources (default: 5)")
+    p_query.add_argument("--top-k", type=int, default=5, help="most sources to use (default: 5; above 10 counts as 10)")
+    p_query.add_argument(
+        "--groups",
+        help="comma-separated groups of the person asking: only the documents "
+        "without access groups and those of these groups are read "
+        "(\"\" = in no group: only the documents without access groups)",
+    )
 
     # guard (fact-check)
     p_fc = sub.add_parser("guard", help="verify claims against source text")

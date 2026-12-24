@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wauldo"
-version = "0.25.1"
+version = "0.26.0"
 description = "Official Python SDK for Wauldo — Verified AI answers from your documents"
 readme = "README.md"
 license = {text = "MIT"}
@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 authors = [
     {name = "Wauldo Team", email = "contact@wauldo.com"}
 ]
-keywords = ["ai", "llm", "rag", "fact-checking", "hallucination-detection", "openai", "api", "rapidapi", "nlp", "machine-learning"]
+keywords = ["ai", "llm", "rag", "fact-checking", "hallucination-detection", "openai", "api", "nlp", "machine-learning"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -48,6 +48,8 @@ dev = [
     # second `pip install` step.
     "openai>=1.0,<2.0",
     "httpx>=0.24",
+    # The async client's tests skip themselves without it.
+    "aiohttp>=3.9",
 ]
 
 [project.urls]
@@ -55,7 +57,6 @@ Homepage = "https://wauldo.com"
 Documentation = "https://wauldo.com/docs"
 Repository = "https://github.com/wauldoai/wauldo-sdk-python"
 "Bug Tracker" = "https://github.com/wauldoai/wauldo-sdk-python/issues"
-RapidAPI = "https://rapidapi.com/binnewzzin/api/smart-rag-api"
 Source = "https://github.com/wauldoai/wauldo-sdk-python"
 
 [tool.hatch.build.targets.wheel]

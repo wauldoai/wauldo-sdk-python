@@ -6,12 +6,12 @@ def main() -> None:
     client = HttpClient(base_url="http://localhost:3000")
 
     # Quick one-liner chat
-    reply = client.chat_simple("qwen2.5:7b", "What is Rust?")
+    reply = client.chat_simple("gemma4:12b", "What is Rust?")
     print(f"Simple reply: {reply[:120]}...")
 
     # Full request with parameters
     request = ChatRequest(
-        model="qwen2.5:7b",
+        model="gemma4:12b",
         messages=[
             HttpChatMessage.system("You are a concise assistant."),
             HttpChatMessage.user("Explain async/await in 2 sentences."),

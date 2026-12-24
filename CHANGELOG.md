@@ -4,6 +4,38 @@ All notable changes to the Wauldo Python SDK.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-24
+
+### Added
+- `rag_upload(..., source_url=...)` (sync, async and mock): where a text comes from, a URL or any reference. Answers cite the document's passages under it, in place of the file name. Blank: not sent. `upload_file` does not take it.
+- Responses keep more of what the server sends: `RagUploadResponse.indexed_at`, `content_type` and `trace_id` (and `quality`, which a text upload leaves `None`); `OrchestratorResponse.journal` (the run's record, a dict), `result_reuse_hit`, `semantic_cache_hit`, `model_tier` and `prompt_tokens`; `Agent.custom_preset_json`, `head_rev` and `active_rev`; `StateTransition.model`, `temperature`, `seed` and `tool_calls` (the tool calls of a state, as dicts). `None`, 0 or empty from an older server. On `Agent` and `StateTransition` they are attributes now and no longer in `_extra`.
+- `RagAuditInfo.sources_conflicts` (`list[SourcesConflict]`): passages that contradict each other on what the answer states, one entry per answer sentence (`statement`, `evidence`, `conflicting_evidence`). Two sentences to read, not a ruling. `None` when none was found.
+- `RagAuditInfo.reading_method`, `degraded`, `degradation_reason`: how `confidence` was read, and whether a configured reader was missing. `None` from older servers and on a greeting; unknown values are kept as strings.
+- `ChatRequest.max_completion_tokens`: OpenAI's newer name for `max_tokens`. The server now applies `max_tokens`, `temperature`, `top_p` and `stop` to every chat answer, and refuses a value out of bounds (400).
+- Fact-check responses keep what the server sends beside the verdict: `ClaimResult.conflicting_evidence` and `.caveat`, `FactCheckResponse.support_check_warning`. They were dropped.
+- `RagAuditInfo` has `hierarchical`, `compression_ratio`, `parent_fallback`, `routing` (`RoutingInfo`, `ProviderFallback`, whose `from` reads `from_`), `entity_coverage` (`EntityCoverage`), `fast_path` and `answer_generated`; `RagQueryResponse` has `retrieval_mode` and `trace_id`. All optional; they were dropped.
+- `ChatRequest(..., access=[...])` (sync, async and streaming chat) and `AgentsClient.run(..., access=[...])` / `run_and_wait(..., access=[...])`: the groups of the person asking, sent as `{"groups": [...]}`; the answer draws on, and is checked against, only the documents without groups and those allowing one of these. Malformed groups raise `ValidationError` before any request, also when set past pydantic's validator (`chat_simple(..., access=...)`, attribute assignment): `chat` and `chat_stream` check them again (`ChatRequest.checked()`).
+- `rag_upload(..., access_groups=[...])` and `upload_file(..., access_groups=[...])` (sync, async and mock): the groups allowed to read the document (at most 20 of 128 characters, no comma). `set_document_access(document_id, groups)` replaces them later (`[]`: every question reads it) and returns `DocumentAccessResponse`. `rag_query(..., access=[...])` reads only the documents without groups and those allowing one of the groups of the person asking (at most 100; `[]`: a person in no group); `RagAuditInfo.documents_matched` counts the documents left. Groups over the limits raise `ValidationError`; `MAX_DOCUMENT_GROUPS`, `MAX_READER_GROUPS` and `MAX_GROUP_CHARS` are exported. CLI: `wauldo upload --access-groups`, `wauldo query --groups`.
+- `UploadFileResponse.content_type` can read `spreadsheet` (XLSX, XLSM, XLS) or `pptx`: `upload_file` now indexes those files. `wauldo upload` sends them, GIF and WebP as files (they were read as text, which failed).
+- `rag_upload(..., tags=[...])` and `upload_file(..., tags=[...])` (sync, async and mock): the document's tags (at most 20 of 64 characters, no comma; `MAX_TAGS` and `MAX_TAG_CHARS` are exported). `rag_query(..., filters={"tags": [...], "indexed_from": ..., "indexed_before": ...})` searches only the documents carrying one of the tags, first indexed in the range (ISO 8601 strings, `date` or `datetime`; a naive datetime is taken as UTC); `RagAuditInfo.documents_matched` counts the documents selected. An empty or malformed filter, or tags over the limits, raise `ValidationError`. `MockHttpClient.rag_upload` also takes `pii_policy` now.
+- `rag_query(..., messages=[...])` on `HttpClient`, `AsyncHttpClient` and `MockHttpClient`: the conversation before a follow-up question, oldest first, as `{"role": "user" | "assistant", "content": str}` (at most 20 messages of 4,000 characters). The server rewrites the question to stand alone, then searches and answers that rewrite; `RagAuditInfo.standalone_query` shows the rewrite, `None` when the question was used as asked. Messages over the limits raise `ValidationError`; `MAX_MESSAGES` and `MAX_MESSAGE_CHARS` are exported.
+- `TaskErrorCode.INPUT_REFUSED` (`input_refused`), in `TASK_ERROR_CODES`: a failed task whose input the model provider's content filter refused. Rephrase it; the request still counts against your quota.
+- `TaskErrorCode.SOURCES_UNAVAILABLE` (`sources_unavailable`), in `TASK_ERROR_CODES`: a failed task whose documents could not be read, so no answer was given. Retry later; the request does not count against your quota.
+- `TaskClaim.reason` (`Optional[str]`): why the sources contradict a claim of a task or agent run (`negation_conflict`, `numerical_mismatch` or `contradicted`), or disagree on it (`conflicting_sources`: one states it, another gives another value); absent on a claim they support or do not state.
+- `HistoryClient.list()` items carry `cost_known`: whether `cost_micro_usd` is the whole cost of the run. `False`, or absent from a server that predates the field: the amount is a minimum, and 0 does not mean the run was free.
+
+### Changed
+- `wauldo upload --tags hr,contracts` (CLI) sends its tags; it used to accept and ignore them.
+- README and package metadata: the RapidAPI option is gone. Create an API key in [Wauldo Studio](https://wauldo.com/studio/keys) and use it on `https://api.wauldo.com`. The quickstart says that agent runs need a paid plan. No code change.
+- A redirect answer is raised as an error (its HTTP status) instead of being followed, by every client, streams and `wauldo.openai` included: the API key and the `tenant` header were sent on to the new address. Set `base_url` to the final address (`https://`, no redirecting proxy path). An opener installed with `urllib.request.install_opener()` is no longer consulted; proxies set in the environment still are.
+
+### Fixed
+- `wauldo guard` prints a claim's conflicting source and caveat, and the support check warning; it showed the verdict alone.
+- `AsyncHttpClient.chat_stream` raises `HttpError` (`RateLimitError` on a 429) for an HTTP error, like `HttpClient.chat_stream`; it raised a bare `Exception`.
+- The docs of `rag_query(..., top_k=...)` say that the service counts a value above 10 as 10; they announced 1 to 100. The check is unchanged.
+- The docs of `rag_query(..., debug=True)` no longer promise details this SDK does not return: the retrieval funnel is in `audit`.
+- `WorkflowsClient.wait_for_run` gave up after 90 s by default, while the server lets a workflow run for up to 180 s: a run still going was reported as timed out. The default is now 200 s.
+
 ## [0.25.1] - 2026-12-07
 
 ### Fixed

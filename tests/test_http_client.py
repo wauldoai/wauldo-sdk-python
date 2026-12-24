@@ -1,6 +1,7 @@
 """Tests for Wauldo HTTP Client (REST API)."""
 
 import json
+from unittest.mock import patch
 
 from wauldo.http_client import HttpClient
 from wauldo.http_types import (
@@ -98,6 +99,30 @@ def test_chat_request_serialization():
     assert data["temperature"] == 0.7
     assert data["max_tokens"] == 100
     assert "stream" not in data  # None excluded
+
+
+def test_chat_sends_the_length_sampling_and_stop_settings():
+    settings = {
+        "temperature": 0.75,
+        "top_p": 0.5,
+        "max_tokens": 7,
+        "stop": ["END"],
+    }
+    reply = {"id": "c", "object": "chat.completion", "created": 0, "model": "m", "choices": []}
+    reply["usage"] = {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1}
+    with patch("wauldo.http_pool.ConnectionPool.urlopen") as urlopen:
+        urlopen.return_value.__enter__.return_value.read.return_value = json.dumps(reply).encode()
+        client = HttpClient(base_url="http://fake:3000", max_retries=1)
+        client.chat(ChatRequest(model="m", messages=[ChatMessage.user("q")], **settings))
+        sent = json.loads(urlopen.call_args[0][0].data)
+        assert {name: sent.get(name) for name in settings} == settings
+        assert "max_completion_tokens" not in sent
+
+        newer = ChatRequest(model="m", messages=[ChatMessage.user("q")], max_completion_tokens=7)
+        client.chat(newer)
+        sent = json.loads(urlopen.call_args[0][0].data)
+        assert sent["max_completion_tokens"] == 7
+        assert "max_tokens" not in sent
 
 
 # ============================================================================

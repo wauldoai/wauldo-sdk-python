@@ -7,7 +7,7 @@ def main() -> None:
     client = HttpClient(base_url="http://localhost:3000")
 
     request = ChatRequest(
-        model="qwen2.5:7b",
+        model="gemma4:12b",
         messages=[
             HttpChatMessage.system("You are a helpful assistant."),
             HttpChatMessage.user("Write a haiku about Rust programming."),

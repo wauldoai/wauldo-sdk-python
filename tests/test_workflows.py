@@ -7,6 +7,8 @@ the wire format → dataclass conversion for ``Workflow``,
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from wauldo.workflows import (
     StartRunResponse,
     Workflow,
@@ -107,6 +109,27 @@ def test_workflow_execution_terminal_helpers():
     assert failed.is_terminal
     assert not failed.succeeded
     assert failed.error == "transition limit exceeded"
+
+
+def test_wait_for_run_outlasts_the_server_limit_by_default(monkeypatch):
+    # The server ends a run at 180s; the wait must still be there to report it.
+    now = [0.0]
+    monkeypatch.setattr(
+        "wauldo.workflows.time",
+        SimpleNamespace(
+            monotonic=lambda: now[0],
+            sleep=lambda s: now.__setitem__(0, now[0] + s),
+        ),
+    )
+    client = WorkflowsClient(base_url="http://x")
+    monkeypatch.setattr(client, "_request", lambda *_: {"execution": {
+        "id": "wfr_1",
+        "workflow_id": "wf_1",
+        "tenant_id": "t1",
+        "status": "running" if now[0] < 181 else "timed_out",
+        "started_at": 100,
+    }})
+    assert client.wait_for_run("wf_1", "wfr_1").status == "timed_out"
 
 
 def test_workflows_client_headers():

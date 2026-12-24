@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+
+from .rag_access import check_access
 
 # ── Chat Completions ─────────────────────────────────────────────────────
 
@@ -36,13 +38,39 @@ class ChatRequest(BaseModel):
     messages: List[ChatMessage]
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
+    max_completion_tokens: Optional[int] = None
+    """OpenAI's newer name for ``max_tokens``: send one or the other."""
     stream: Optional[bool] = None
     top_p: Optional[float] = None
     stop: Optional[List[str]] = None
+    access: Optional[List[str]] = None
+    """The groups of the person asking (at most 100), as ``access`` of
+    ``rag_query``: the documents the answer draws on are those without access
+    groups and those allowing one of these. ``[]`` is a person in no group.
+    Left out: every document of the key. Sent as ``{"groups": [...]}``."""
+
+    @field_validator("access", mode="before")
+    @classmethod
+    def _check_access(cls, groups: Any) -> Optional[List[str]]:
+        # Before pydantic's own parsing: a malformed list raises this SDK's
+        # ValidationError, as on ``rag_query``.
+        return None if groups is None else check_access(groups)["groups"]
+
+    @field_serializer("access")
+    def _wire_access(self, groups: Optional[List[str]]) -> Optional[Dict[str, List[str]]]:
+        return None if groups is None else {"groups": groups}
 
     @classmethod
     def quick(cls, model: str, message: str) -> ChatRequest:
         return cls(model=model, messages=[ChatMessage.user(message)])
+
+    def checked(self) -> ChatRequest:
+        """This request with ``access`` checked again: ``model_copy(update=)``
+        and attribute assignment skip the validator, and a lost or malformed
+        list must never reach the server as "every document"."""
+        if self.access is None:
+            return self
+        return self.model_copy(update={"access": check_access(self.access)["groups"]})
 
 
 class Usage(BaseModel):
@@ -159,8 +187,25 @@ class EmbeddingResponse(BaseModel):
 
 
 class RagUploadResponse(BaseModel):
+    """Response from POST /v1/upload (a text sent as JSON). Only the two
+    core fields are required: an older server sends no other."""
+
     document_id: str
     chunks_count: int
+    indexed_at: Optional[str] = None
+    content_type: Optional[str] = None
+    trace_id: Optional[str] = None
+    #: Never set for a text upload: nothing was extracted from a file.
+    quality: Optional[dict[str, Any]] = None
+
+
+class DocumentAccessResponse(BaseModel):
+    """Response from PUT /v1/documents/{id}/access: the groups now allowed
+    to read the document, sorted and normalised (empty: every question)."""
+
+    document_id: str
+    access_groups: List[str] = []
+    trace_id: Optional[str] = None
 
 
 class UploadFileResponse(BaseModel):
@@ -187,6 +232,48 @@ class RagSource(BaseModel):
     metadata: Optional[dict[str, Any]] = None
 
 
+class ProviderFallback(BaseModel):
+    """The answer was written by another provider than the one routed to."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: str = Field(alias="from")  # ``from`` is a Python keyword
+    to: str
+    circuit_open: bool  # ``from`` was not called at all
+
+
+class RoutingInfo(BaseModel):
+    """How the answer was routed."""
+
+    strategy: str
+    grounding_risk: float
+    llm_calls: int
+    fallback_used: bool  # retried with a stronger model
+    provider_fallback: Optional[ProviderFallback] = None
+
+
+class EntityCoverage(BaseModel):
+    """Entities a comparison question asked about, and those covered."""
+
+    expected: int
+    covered: int
+    recovered: int
+    missing: List[str]
+
+
+class SourcesConflict(BaseModel):
+    """Two passages that contradict each other on what the answer states.
+
+    Two sentences to read, not a ruling: the two values may hold for two
+    periods, two dates or two sections. Only an answer sentence that repeats
+    a passage nearly word for word, or that gives both values, is compared.
+    """
+
+    statement: str
+    evidence: str
+    conflicting_evidence: str
+
+
 class RagAuditInfo(BaseModel):
     """Audit trail for RAG responses — verification and accountability."""
 
@@ -207,6 +294,36 @@ class RagAuditInfo(BaseModel):
     # The documents the question was asked of (``document_ids``); ``None``
     # when every document was, or when the server predates the filter.
     document_ids: Optional[List[str]] = None
+    # The question as searched and answered, when ``messages`` made it a
+    # follow-up and the server rewrote it to stand alone.
+    standalone_query: Optional[str] = None
+    # How many documents ``filters`` left the question; ``0``: none matched
+    # and nothing was searched. ``None`` without filters.
+    documents_matched: Optional[int] = None
+    hierarchical: Optional[bool] = None  # parent passages were added
+    compression_ratio: Optional[float] = None  # tokens after / before
+    parent_fallback: Optional[bool] = None
+    routing: Optional[RoutingInfo] = None
+    entity_coverage: Optional[EntityCoverage] = None
+    fast_path: Optional[bool] = None  # always ``False`` on current servers
+    # ``False``: no model wrote ``answer`` (e.g. the not-enough-evidence message).
+    answer_generated: Optional[bool] = None
+    # How ``confidence`` was read (``cross_encoder_judge``, ``cross_encoder``,
+    # ``passage_score``, ``no_passage``; other values may come). ``degraded``
+    # is true when a configured reader did not answer, ``degradation_reason``
+    # says which. ``None`` on a greeting, where nothing is read, and on servers
+    # that predate them.
+    reading_method: Optional[str] = None
+    degraded: Optional[bool] = None
+    degradation_reason: Optional[str] = None
+    # Passages that contradict each other on what the answer states, one entry
+    # per answer sentence: another figure for the same thing, or a yes against
+    # a no when the answer only says that two passages differ. Two sentences to
+    # read, not a ruling: the two values may hold for two periods, two dates or
+    # two sections. Only a sentence that repeats a passage nearly word for word,
+    # or that gives both values, is compared. ``None``: none was found (or an
+    # older server), not that the passages agree.
+    sources_conflicts: Optional[list[SourcesConflict]] = None
 
 
 class RagQueryResponse(BaseModel):
@@ -215,6 +332,8 @@ class RagQueryResponse(BaseModel):
     answer: str
     sources: List[RagSource]
     audit: Optional[RagAuditInfo] = None
+    retrieval_mode: Optional[str] = None  # text | vision | fusion | fallback
+    trace_id: Optional[str] = None
     # Legacy flat fields (servers < v1.6.5)
     confidence: Optional[float] = None
     grounded: Optional[bool] = None
@@ -236,7 +355,21 @@ class RagQueryResponse(BaseModel):
 
 
 class OrchestratorResponse(BaseModel):
+    """Response from POST /v1/orchestrator/execute. Everything but
+    ``final_output`` is ``None`` from an older server, and from
+    ``orchestrate_parallel``, which reads the output alone from its stream."""
+
     final_output: str
+    #: The run's record, an open object: its steps in order
+    #: (``state_transitions``) and how it ended.
+    journal: Optional[dict[str, Any]] = None
+    #: The answer was already stored for this exact prompt.
+    result_reuse_hit: Optional[bool] = None
+    #: The answer was already stored for a prompt close to this one.
+    semantic_cache_hit: Optional[bool] = None
+    #: The tier of model the run used, as the server labels it.
+    model_tier: Optional[str] = None
+    prompt_tokens: Optional[int] = None
 
 
 # ── Fact-checking / Guard ────────────────────────────────────────────────
@@ -258,6 +391,11 @@ class ClaimResult(BaseModel):
     action: str  # allow | review | block
     reason: Optional[str] = None
     evidence: Optional[str] = None
+    # Another source statement giving a different value
+    # (``reason == "conflicting_sources"``).
+    conflicting_evidence: Optional[str] = None
+    # A condition the source puts on a verified claim: show it alongside.
+    caveat: Optional[str] = None
 
 
 class RelevanceResult(BaseModel):
@@ -290,6 +428,9 @@ class FactCheckResponse(BaseModel):
     # Why relevance could not be computed (query provided but embeddings
     # unavailable). Never set when `relevance` is present.
     relevance_warning: Optional[str] = None
+    # Why the check that the source states each accepted claim did not cover
+    # every claim; ``None`` when it ran in full.
+    support_check_warning: Optional[str] = None
     processing_time_ms: int
 
 

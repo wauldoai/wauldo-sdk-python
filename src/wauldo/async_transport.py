@@ -97,6 +97,7 @@ class AsyncHttpTransport:
             try:
                 async with session.request(
                     method, url, data=data, headers=headers, timeout=ct,
+                    allow_redirects=False,  # the key would go to the new address
                 ) as resp:
                     body = await resp.read()
                     elapsed = (time.monotonic() - start) * 1000
@@ -104,7 +105,7 @@ class AsyncHttpTransport:
                     if self._on_response:
                         self._on_response(resp.status, elapsed)
 
-                    if resp.status >= 400:
+                    if resp.status >= 300:
                         if (
                             resp.status in (429, 500, 502, 503, 504)
                             and attempt < self.max_retries - 1

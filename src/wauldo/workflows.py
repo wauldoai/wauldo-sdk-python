@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional
 
 from ._auth import may_forward_tenant
 from .exceptions import HttpError, http_error_from_response
+from .http_pool import urlopen
 
 MAX_RESPONSE_SIZE: int = 10 * 1024 * 1024  # 10 MB
 
@@ -198,7 +199,7 @@ class WorkflowsClient:
             url=url, data=data, headers=self._headers(), method=method
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urlopen(req, timeout=self.timeout) as resp:
                 if resp.status == 204:
                     return None
                 raw = _bounded_read(resp)
@@ -296,15 +297,14 @@ class WorkflowsClient:
         self,
         workflow_id: str,
         execution_id: str,
-        timeout: float = 90.0,
+        timeout: float = 200.0,
         poll_interval: float = 1.0,
     ) -> WorkflowExecution:
         """Poll :meth:`get_run` until the run reaches a terminal status.
 
         Raises :class:`TimeoutError` if the run hasn't terminated within
-        ``timeout`` seconds. The server enforces its own 60s wall-clock
-        cap per run, so ``timeout`` larger than ~75s is just slack for
-        polling overhead.
+        ``timeout`` seconds. The server ends every run within 180s, so the
+        default (200s) outlasts it.
         """
         deadline = time.monotonic() + timeout
         while True:

@@ -8,6 +8,9 @@ Client interfaces:
 - AgentClient / AsyncAgentClient — MCP server (stdio JSON-RPC) for reasoning, planning, tools
 """
 
+from .rag_access import MAX_DOCUMENT_GROUPS, MAX_GROUP_CHARS, MAX_READER_GROUPS
+from .rag_filters import MAX_TAG_CHARS, MAX_TAGS
+from .rag_messages import MAX_MESSAGE_CHARS, MAX_MESSAGES
 from .document_scope import MAX_DOCUMENT_IDS
 from .agents import (
     ALREADY_FINISHED_CONDITION,
@@ -75,8 +78,13 @@ from .http_types import (
     RagAuditInfo,
     RagQueryResponse,
     RagSource,
+    RoutingInfo,
+    ProviderFallback,
+    EntityCoverage,
+    DocumentAccessResponse,
     RagUploadResponse,
     RelevanceResult,
+    SourcesConflict,
     UploadFileResponse,
     VerifyCitationResponse,
 )
@@ -106,7 +114,7 @@ from .task_verification import (
 )
 from .workflows import WorkflowsClient
 
-__version__ = "0.25.1"
+__version__ = "0.26.0"
 __all__ = [
     # Deployed agents + tasks
     "AgentsClient",
@@ -142,6 +150,13 @@ __all__ = [
     "LONG_POLL_SEC",
     "MAX_WAIT_SEC",
     "MAX_DOCUMENT_IDS",
+    "MAX_MESSAGE_CHARS",
+    "MAX_MESSAGES",
+    "MAX_TAG_CHARS",
+    "MAX_TAGS",
+    "MAX_DOCUMENT_GROUPS",
+    "MAX_GROUP_CHARS",
+    "MAX_READER_GROUPS",
     "STREAM_FALLBACK_TIMEOUT_SEC",
     "RETRY_STATUSES",
     "RETRY_STATUSES_IDEMPOTENT",
@@ -167,8 +182,13 @@ __all__ = [
     "OrgAccountUsage",
     "OrchestratorResponse",
     "RagAuditInfo",
+    "SourcesConflict",
     "RagQueryResponse",
+    "RoutingInfo",
+    "ProviderFallback",
+    "EntityCoverage",
     "RagSource",
+    "DocumentAccessResponse",
     "RagUploadResponse",
     # Fact-checking / Guard
     "FactCheckResponse",

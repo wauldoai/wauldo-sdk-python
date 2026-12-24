@@ -168,7 +168,7 @@ class _FakeSession:
     def __init__(self) -> None:
         self.sent: List[Dict[str, Any]] = []
 
-    def request(self, method, url, data=None, headers=None, timeout=None) -> _FakeCall:
+    def request(self, method, url, data=None, headers=None, timeout=None, allow_redirects=True) -> _FakeCall:
         self.sent.append({"url": url, "headers": dict(headers or {}), "body": data})
         return _FakeCall(url.endswith("/v1/upload-file"))
 
@@ -253,3 +253,18 @@ def test_cli_upload_of_a_pdf_in_mock_mode(pdf, capsys):
 def test_mock_client_upload_file_matches_the_real_signature():
     resp = MockHttpClient().upload_file("x.pdf", "T", timeout_ms=5, pii_policy="keep")
     assert resp.chunks_count == 3
+
+
+def test_upload_file_sends_tags_as_one_field(base_url, pdf):
+    HttpClient(base_url=base_url).upload_file(pdf, tags=["RH", "contrat 2025"])
+    body = _Handler.requests[0]["body"]
+    assert b'name="tags"\r\n\r\nRH,contrat 2025\r\n' in body
+
+
+def test_upload_file_refuses_bad_tags_before_sending(base_url, pdf):
+    for tags in ["rh", ["a,b"], [" "], ["x" * 65], [f"t{i}" for i in range(21)]]:
+        with pytest.raises(ValidationError):
+            HttpClient(base_url=base_url).upload_file(pdf, tags=tags)  # type: ignore[arg-type]
+        with pytest.raises(ValidationError):
+            MockHttpClient().upload_file(pdf, tags=tags)  # type: ignore[arg-type]
+    assert _Handler.requests == []

@@ -73,23 +73,25 @@ def encode_text_upload(body: Dict[str, Any]) -> bytes:
 
 def encode_multipart(filename: str, data: bytes, fields: Dict[str, str]) -> Tuple[bytes, str]:
     """The body and the ``Content-Type`` header of a form holding the
-    ``file`` part, then each text field. The boundary never occurs in the
+    text fields, then the ``file`` part (the fields, access groups among
+    them, are read before the file). The boundary never occurs in the
     file, and quotes or line breaks in the file name are replaced so the
     name cannot end its header early."""
     boundary = f"----WauldoBoundary{uuid.uuid4().hex}"
     while boundary.encode() in data:
         boundary = f"----WauldoBoundary{uuid.uuid4().hex}"
     safe_name = filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
-    parts = [
+    parts = []
+    for name, value in fields.items():
+        header = f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n"
+        parts.append(f"{header}{value}\r\n".encode())
+    parts += [
         (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
             f"filename=\"{safe_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
         ).encode(),
         data,
         b"\r\n",
+        f"--{boundary}--\r\n".encode(),
     ]
-    for name, value in fields.items():
-        header = f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n"
-        parts.append(f"{header}{value}\r\n".encode())
-    parts.append(f"--{boundary}--\r\n".encode())
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"

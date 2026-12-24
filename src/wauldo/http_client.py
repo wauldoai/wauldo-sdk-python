@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Any, Callable, List, Optional, Union
 from urllib.parse import quote
 
 from ._auth import is_client_key
-from .exceptions import UnsupportedOperationError, ValidationError
+from .exceptions import UnsupportedOperationError, ValidationError  # noqa: F401 (re-exported)
+from .http_rag import RagMethods
 from .http_streaming import post_sse_final_output, stream_chat_sse
 from .http_transport import HttpTransport
 from .http_types import (
@@ -18,17 +19,12 @@ from .http_types import (
     EmbeddingResponse,
     FactCheckResponse,
     ModelList,
+    OrchestratorResponse,
     OrgUsageResponse,
     UsageResponse,
-    OrchestratorResponse,
-    RagQueryResponse,
-    RagUploadResponse,
-    UploadFileResponse,
     VerifyCitationResponse,
 )
-from .multipart import MAX_UPLOAD_FILE_SIZE, encode_text_upload, encode_upload_file
-from .document_scope import check_document_ids
-from .pii import check_pii_policy
+from .multipart import MAX_UPLOAD_FILE_SIZE
 
 if TYPE_CHECKING:
     from .conversation import Conversation
@@ -39,7 +35,7 @@ logger = logging.getLogger("wauldo")
 FACT_CHECK_MODES = ("lexical", "hybrid", "semantic")
 
 
-class HttpClient:
+class HttpClient(RagMethods):
     """Synchronous HTTP client for the Wauldo REST API.
 
     Covers all OpenAI-compatible endpoints plus RAG and orchestrator.
@@ -145,7 +141,7 @@ class HttpClient:
         """
         if not request.messages:
             raise ValueError("messages cannot be empty")
-        req = request.model_copy(update={"stream": False})
+        req = request.checked().model_copy(update={"stream": False})
         data = self._request(
             "POST", "/v1/chat/completions", req.model_dump(exclude_none=True), timeout_ms=timeout_ms,
         )
@@ -173,7 +169,7 @@ class HttpClient:
 
     def chat_stream(self, request: ChatRequest) -> Iterator[str]:
         """POST /v1/chat/completions -- SSE streaming, yields content chunks."""
-        req = request.model_copy(update={"stream": True})
+        req = request.checked().model_copy(update={"stream": True})
         url = f"{self.base_url}/v1/chat/completions"
         data = json.dumps(req.model_dump(exclude_none=True)).encode()
         yield from stream_chat_sse(url, data, self._headers(), self.timeout)
@@ -191,126 +187,6 @@ class HttpClient:
     # ── RAG endpoints ────────────────────────────────────────────────────
 
     _MAX_UPLOAD_SIZE = MAX_UPLOAD_FILE_SIZE  # 10 MB, the whole request body
-
-    def rag_upload(
-        self,
-        content: str,
-        filename: Optional[str] = None,
-        timeout_ms: Optional[int] = None,
-        pii_policy: Optional[str] = None,
-    ) -> RagUploadResponse:
-        """POST /v1/upload -- Upload document for RAG indexing.
-
-        Args:
-            content: The document text to index. The 10 MB limit counts the
-                request as sent, in UTF-8 (2 to 4 bytes for a non-ASCII
-                character).
-            filename: Optional source filename for metadata.
-            timeout_ms: Per-request timeout in milliseconds.
-            pii_policy: ``"redact"`` replaces emails, phone numbers... with
-                placeholders; ``"keep"`` stores your text as sent (e.g. a
-                support address you want answers to quote). Default: the
-                server's, ``"redact"``.
-
-        Returns:
-            ``RagUploadResponse`` with document_id and chunks_count.
-
-        Raises:
-            ValidationError: If content is empty, or the encoded request
-                exceeds 10 MB (checked before anything is sent).
-        """
-        if not content.strip():
-            raise ValidationError("Content cannot be empty", field="content")
-        body: dict[str, Any] = {"content": content}
-        if filename:
-            body["filename"] = filename
-        if pii_policy is not None:
-            body["pii_policy"] = check_pii_policy(pii_policy)
-        raw = self._transport.execute(
-            "POST", f"{self.base_url}/v1/upload", data=encode_text_upload(body),
-            timeout_ms=timeout_ms,
-        )
-        return RagUploadResponse.model_validate_json(raw)
-
-    def upload_file(
-        self,
-        file_path: str,
-        title: Optional[str] = None,
-        *,
-        timeout_ms: Optional[int] = None,
-        pii_policy: Optional[str] = None,
-    ) -> UploadFileResponse:
-        """POST /v1/upload-file -- Upload a file (PDF, DOCX, image, text) for
-        RAG indexing; the server extracts its text.
-
-        Args:
-            file_path: The file to upload. The 10 MB limit counts the whole
-                request (file, name and fields). Its name tells the server
-                the file type.
-            title: Optional document title stored with its passages.
-            timeout_ms: Per-request timeout in milliseconds.
-            pii_policy: ``"redact"`` (the server default) or ``"keep"``, as
-                for :meth:`rag_upload`.
-
-        Returns:
-            ``UploadFileResponse`` with document_id, chunks_count,
-            content_type and the extraction quality.
-
-        Raises:
-            ValidationError: If the file is missing or empty, the request
-                would exceed 10 MB, or ``pii_policy`` is unknown.
-        """
-        fields: dict[str, str] = {}
-        if title:
-            fields["title"] = title
-        if pii_policy is not None:
-            fields["pii_policy"] = check_pii_policy(pii_policy)
-        body, content_type = encode_upload_file(file_path, fields)
-        raw = self._transport.execute(
-            "POST", f"{self.base_url}/v1/upload-file", data=body,
-            timeout_ms=timeout_ms, content_type=content_type,
-        )
-        return UploadFileResponse.model_validate_json(raw)
-
-    def rag_query(
-        self,
-        query: str,
-        top_k: int = 5,
-        timeout_ms: Optional[int] = None,
-        debug: bool = False,
-        quality_mode: Optional[str] = None,
-        document_ids: Optional[List[str]] = None,
-    ) -> RagQueryResponse:
-        """POST /v1/query -- Query RAG knowledge base.
-
-        Args:
-            query: Search query for the RAG knowledge base.
-            top_k: Number of sources to retrieve (1-100).
-            timeout_ms: Per-request timeout in milliseconds.
-            debug: Enable debug mode — returns retrieval funnel details.
-            quality_mode: "fast", "balanced", or "premium".
-            document_ids: Ask only these documents (the ids ``rag_upload``
-                and ``upload_file`` return, at most 100); ``None``: every
-                document. ``audit.document_ids`` echoes them; a server that
-                predates the filter echoes nothing and searched every document.
-
-        Raises:
-            ValidationError: If query is empty, top_k is out of range (1-100),
-                or document_ids is empty or names more than 100 documents.
-        """
-        if not query.strip():
-            raise ValidationError("Query cannot be empty", field="query")
-        if not 1 <= top_k <= 100:
-            raise ValidationError("top_k must be between 1 and 100", field="top_k")
-        body: dict[str, Any] = {"query": query, "top_k": top_k}
-        if debug:
-            body["debug"] = True
-        if quality_mode:
-            body["quality_mode"] = quality_mode
-        if document_ids is not None:
-            body["document_ids"] = check_document_ids(document_ids)
-        data = self._request("POST", "/v1/query", body, timeout_ms=timeout_ms)
-        return RagQueryResponse.model_validate_json(data)
 
     # ── Orchestrator endpoints ───────────────────────────────────────────
 
@@ -336,9 +212,11 @@ class HttpClient:
         ``action`` (``allow`` / ``review`` / ``block``) and per-claim detail.
 
         Args:
-            text: The response/text to verify. Must be non-empty.
+            text: The response/text to verify. Must be non-empty; the
+                server rejects more than 64 KB with 400.
             source_context: Ground-truth context to check claims against.
-                Required -- the server rejects a missing context with 400.
+                Required -- the server rejects a missing context, or one
+                over 1 MiB, with 400.
             mode: ``"lexical"`` (fast), ``"hybrid"`` or ``"semantic"``.
             query: Original user question. When provided, the response
                 includes a ``relevance`` block scoring how well ``text``

@@ -97,15 +97,17 @@ def test_task_verification_from_dict_populated():
         "verification_source": "source_documents",
         "claims": [
             {"text": "claim-1", "supported": True, "confidence": 0.9},
+            {"text": "c2", "supported": False, "confidence": 0.2, "reason": "negation_conflict"},
         ],
         "verification_retries": 1,
         "message": None,
     })
     assert v.verdict == Verdict.SAFE
     assert v.trust_score == 0.8
-    assert len(v.claims) == 1
+    assert len(v.claims) == 2
     assert v.claims[0].supported is True
     assert v.claims[0].confidence == 0.9
+    assert [c.reason for c in v.claims] == [None, "negation_conflict"]
 
 
 def test_task_verification_reads_signals_attestation_and_failure():

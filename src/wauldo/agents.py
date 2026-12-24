@@ -41,7 +41,8 @@ from .agents_types import (
     Task,
 )
 from .exceptions import HttpError, TaskTimeoutError, http_error_from_response
-from .http_pool import ConnectionPool, drain
+from .http_pool import ConnectionPool, drain, urlopen
+from .rag_access import check_access
 
 #: The verification modes the server accepts; anything else is a 400.
 VerificationMode = Literal["strict", "balanced", "permissive"]
@@ -477,6 +478,7 @@ class AgentsClient(_HitlMixin):
         webhook_url: Optional[str] = None,
         max_retries: Optional[int] = None,
         auto_share: Optional[bool] = None,
+        access: Optional[List[str]] = None,
     ) -> AgentRunResponse:
         """POST /v1/agents/:id/runs — trigger a verified run.
 
@@ -500,8 +502,16 @@ class AgentsClient(_HitlMixin):
         run on the server (default 3, capped at 10) — not the HTTP retries
         of this client. ``auto_share=True`` publishes the run at creation:
         :attr:`AgentRunResponse.share_url` is then set.
+
+        ``access``: the groups of the person the run works for (at most 100).
+        The documents the run reads, and those its verdict is checked
+        against, are then those without access groups and those allowing one
+        of these; ``[]`` is a person in no group. Left out: every document of
+        the key.
         """
         body: Dict[str, Any] = {"input": input}
+        if access is not None:
+            body["access"] = check_access(access)
         if verification_mode is not None:
             body["verification_mode"] = verification_mode
         if fact_check_mode is not None:
@@ -529,6 +539,7 @@ class AgentsClient(_HitlMixin):
         webhook_url: Optional[str] = None,
         max_retries: Optional[int] = None,
         auto_share: Optional[bool] = None,
+        access: Optional[List[str]] = None,
     ) -> Task:
         """Run an agent and return the settled :class:`Task` — one call.
 
@@ -536,8 +547,8 @@ class AgentsClient(_HitlMixin):
         :data:`MAX_WAIT_SEC`; a quick run therefore comes back verified in
         a single round-trip. A longer one is followed with
         :meth:`wait_for_task` until ``timeout_sec`` (default
-        :data:`DEFAULT_WAIT_TIMEOUT_SEC`). ``webhook_url``, ``max_retries``
-        and ``auto_share`` are passed to :meth:`run`.
+        :data:`DEFAULT_WAIT_TIMEOUT_SEC`). ``webhook_url``, ``max_retries``,
+        ``auto_share`` and ``access`` are passed to :meth:`run`.
 
         Raises :class:`~wauldo.exceptions.TaskTimeoutError` (a
         :class:`TimeoutError`) if the task has not settled by then; the run
@@ -558,6 +569,7 @@ class AgentsClient(_HitlMixin):
             webhook_url=webhook_url,
             max_retries=max_retries,
             auto_share=auto_share,
+            access=access,
         )
         if resp.task is not None and resp.task.is_settled:
             return resp.task
@@ -735,7 +747,7 @@ class AgentsClient(_HitlMixin):
         headers["Accept"] = "text/event-stream"
         req = urllib.request.Request(url=url, headers=headers, method="GET")
         try:
-            return urllib.request.urlopen(req, timeout=self.timeout)
+            return urlopen(req, timeout=self.timeout)
         except urllib.error.HTTPError as e:
             body_text = e.read(MAX_RESPONSE_SIZE).decode("utf-8", errors="replace")
             if e.code == 404:

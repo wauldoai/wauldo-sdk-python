@@ -5,15 +5,16 @@ for every request (it even sends ``Connection: close``): every call, and every
 poll of ``wait_for_task``, paid the handshake again. ``ConnectionPool.urlopen``
 takes the place of ``urlopen(req, timeout=timeout)`` and keeps HTTP/1.1
 connections open between calls. The rest is urlopen's: the headers it adds,
-the timeout, TLS verification with the default context, the exceptions
+the timeout, TLS verification with the default context and the exceptions
 (``URLError`` when the request could not be sent, ``HTTPError`` for a status
-outside 2xx) and redirects, still followed by urllib's own handlers.
+outside 2xx). One difference: a redirect is not followed, it is an
+``HTTPError``, because urllib would send the API key to the new address.
 
-A request still goes through ``urlopen`` when ``http.client`` alone would not
-send it the same way: a proxy set in the environment for its scheme and host,
-or a scheme other than http/https. An opener installed with
-``urllib.request.install_opener()`` is not consulted for pooled requests.
-Streams keep using ``urlopen``: one connection per stream, never pooled.
+A request goes through this module's ``urlopen`` when ``http.client`` alone
+would not send it the same way: a proxy set in the environment for its scheme
+and host, or a scheme other than http/https. An opener installed with
+``urllib.request.install_opener()`` is not consulted.
+Streams use that ``urlopen`` too: one connection per stream, never pooled.
 """
 
 from __future__ import annotations
@@ -31,12 +32,12 @@ from types import TracebackType
 from urllib.error import HTTPError, URLError
 from urllib.request import (
     HTTPHandler,
+    HTTPRedirectHandler,
     OpenerDirector,
     Request,
     build_opener,
     getproxies,
     proxy_bypass,
-    urlopen,
 )
 
 logger = logging.getLogger("wauldo")
@@ -70,6 +71,21 @@ _PREPARE = HTTPHandler()
 _PREPARE.add_parent(OpenerDirector())
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_args: object) -> None:
+        """No new request: urllib then raises ``HTTPError`` for the 3xx."""
+
+
+@cache
+def _opener() -> OpenerDirector:
+    return build_opener(_NoRedirect)
+
+
+def urlopen(req: Request, timeout: float) -> http.client.HTTPResponse:
+    """``urllib.request.urlopen``, except that a redirect raises ``HTTPError``."""
+    return _opener().open(req, timeout=timeout)  # type: ignore[no-any-return]
+
+
 class ConnectionPool:
     """Idle connections, reused per (scheme, host:port), safe across threads.
 
@@ -96,19 +112,18 @@ class ConnectionPool:
     def urlopen(
         self, req: Request, timeout: float,
     ) -> _PooledResponse | http.client.HTTPResponse:
-        """Same as ``urllib.request.urlopen(req, timeout=timeout)``, kept alive."""
+        """Same as this module's ``urlopen(req, timeout)``, kept alive."""
         if not _poolable(req):
-            return urlopen(req, timeout=timeout)  # type: ignore[no-any-return]
+            return urlopen(req, timeout=timeout)
         headers = _headers(req)
-        req.timeout = timeout  # set by OpenerDirector.open(); the redirect handler reads it
         key = (req.type, req.host)
         conn, resp = self._exchange(key, req, headers, timeout)
         pooled = _PooledResponse(self, key, conn, resp)
         if 200 <= resp.status < 300:
             return pooled
-        # What urllib's HTTPErrorProcessor does: follow a redirect, else raise HTTPError.
-        return _error_opener().error(  # type: ignore[no-any-return]
-            "http", req, pooled, resp.status, resp.reason, resp.headers,
+        raise HTTPError(
+            req.full_url, resp.status, resp.reason, resp.headers,
+            pooled,  # type: ignore[arg-type]
         )
 
     def _exchange(
@@ -281,12 +296,6 @@ def _dropped(conn: http.client.HTTPConnection) -> bool:
             return bool(selector.select(timeout=0))
     except (OSError, ValueError):
         return True
-
-
-@cache
-def _error_opener() -> OpenerDirector:
-    """urllib's default handlers, for what urlopen does with a non-2xx status."""
-    return build_opener()
 
 
 def _close_idle(idle: _Idle) -> None:

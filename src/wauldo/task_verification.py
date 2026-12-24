@@ -17,6 +17,11 @@ class TaskClaim:
     text: str
     supported: bool
     confidence: float
+    #: Why the sources contradict the claim (``negation_conflict``,
+    #: ``numerical_mismatch`` or ``contradicted``), or ``conflicting_sources`` when
+    #: one of them states it and another gives another value. None on a claim they
+    #: support or do not state.
+    reason: Optional[str] = None
 
 
 @dataclass
@@ -177,6 +182,7 @@ class TaskVerification:
                     text=c.get("text", ""),
                     supported=bool(c.get("supported", False)),
                     confidence=float(c.get("confidence", 0.0)),
+                    reason=c.get("reason"),
                 )
                 for c in d.get("claims", [])
             ],

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, List, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 if TYPE_CHECKING:
     from .conversation import Conversation
 
 from .document_scope import check_document_ids
+from .pii import check_pii_policy
+from .rag_access import check_access, check_access_groups
+from .rag_filters import check_filters, check_tags
+from .rag_messages import check_messages
 from .http_types import (
     ChatChoice,
     ChatMessage,
@@ -18,6 +22,7 @@ from .http_types import (
     EmbeddingResponse,
     EmbeddingUsage,
     Model,
+    DocumentAccessResponse,
     ModelList,
     OrgAccountUsage,
     OrgUsageResponse,
@@ -148,8 +153,24 @@ class MockHttpClient:
         data = [EmbeddingData(embedding=self._embeddings[i % len(self._embeddings)], index=i) for i in range(len(inputs))]
         return EmbeddingResponse(data=data, model="wauldo-lexical-hash-v1", usage=EmbeddingUsage(prompt_tokens=len(inputs), total_tokens=len(inputs)))
 
-    def rag_upload(self, content: str, filename: Optional[str] = None, timeout_ms: Optional[int] = None) -> RagUploadResponse:
-        """Return a mocked upload response."""
+    def rag_upload(
+        self,
+        content: str,
+        filename: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+        pii_policy: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        access_groups: Optional[List[str]] = None,
+        source_url: Optional[str] = None,
+    ) -> RagUploadResponse:
+        """Return a mocked upload response; checks ``pii_policy``, ``tags``
+        and ``access_groups`` as the client does."""
+        if pii_policy is not None:
+            check_pii_policy(pii_policy)
+        if tags is not None:
+            check_tags(tags)
+        if access_groups is not None:
+            check_access_groups(access_groups)
         return RagUploadResponse(document_id="mock-doc-001", chunks_count=3)
 
     def upload_file(
@@ -159,20 +180,46 @@ class MockHttpClient:
         *,
         timeout_ms: Optional[int] = None,
         pii_policy: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        access_groups: Optional[List[str]] = None,
     ) -> UploadFileResponse:
-        """Return a mocked file upload response."""
+        """Return a mocked file upload response; checks ``tags`` and
+        ``access_groups`` as the client does."""
+        if tags is not None:
+            check_tags(tags)
+        if access_groups is not None:
+            check_access_groups(access_groups)
         return UploadFileResponse(document_id="mock-doc-001", chunks_count=3)
 
     def rag_query(
         self, query: str, top_k: int = 5, timeout_ms: Optional[int] = None,
         debug: bool = False, quality_mode: Optional[str] = None,
         document_ids: Optional[List[str]] = None,
+        messages: Optional[List[Dict[str, str]]] = None,
+        filters: Optional[Dict[str, Any]] = None,
+        access: Optional[List[str]] = None,
     ) -> RagQueryResponse:
-        """Return a mocked RAG query response; checks ``document_ids`` as the client does."""
+        """Return a mocked RAG query response; checks ``document_ids``,
+        ``messages``, ``filters`` and ``access`` as the client does."""
+        if filters is not None:
+            check_filters(filters)
+        if access is not None:
+            check_access(access)
         if document_ids is not None:
             check_document_ids(document_ids)
+        if messages is not None:
+            check_messages(messages)
         source = RagSource(document_id="mock-doc-001", content="Mock source content.", score=0.95)
         return RagQueryResponse(answer=self._chat_response, sources=[source])
+
+    def set_document_access(
+        self, document_id: str, groups: List[str], timeout_ms: Optional[int] = None,
+    ) -> DocumentAccessResponse:
+        """Return the groups as the server would record them (folded,
+        sorted); checks them as the client does."""
+        checked = check_access_groups(groups)
+        folded = sorted({" ".join(g.split()).lower() for g in checked})
+        return DocumentAccessResponse(document_id=document_id, access_groups=folded)
 
     def orchestrate(self, prompt: str) -> OrchestratorResponse:
         """Return a mocked orchestrator response."""

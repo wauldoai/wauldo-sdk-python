@@ -39,7 +39,9 @@ def _run_example(error: str) -> list[str]:
 @pytest.mark.parametrize(
     "error",
     [
-        "run_failed: The agent run failed. Retry later.",
+        "run_failed: The run failed. Retry in a few minutes; if it keeps failing, contact "
+        "support with the run's id: the task id, the workflow execution id, or the X-Trace-Id "
+        "of the request that ran it.",
         "quota_exceeded: a code this SDK version does not know",
         "internal error: a code-less error",
     ],

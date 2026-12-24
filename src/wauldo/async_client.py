@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
-from typing import Any, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import quote
 
 from .async_transport import AsyncHttpTransport
@@ -23,6 +23,7 @@ from .http_types import (
     UsageResponse,
     OrchestratorResponse,
     RagQueryResponse,
+    DocumentAccessResponse,
     RagUploadResponse,
     UploadFileResponse,
     VerifyCitationResponse,
@@ -30,6 +31,9 @@ from .http_types import (
 from .multipart import MAX_UPLOAD_FILE_SIZE, encode_text_upload, encode_upload_file
 from .document_scope import check_document_ids
 from .pii import check_pii_policy
+from .rag_access import check_access, check_access_groups
+from .rag_filters import check_filters, check_tags
+from .rag_messages import check_messages
 
 logger = logging.getLogger("wauldo")
 
@@ -124,7 +128,7 @@ class AsyncHttpClient:
         """POST /v1/chat/completions (non-streaming)."""
         if not request.messages:
             raise ValueError("messages cannot be empty")
-        req = request.model_copy(update={"stream": False})
+        req = request.checked().model_copy(update={"stream": False})
         data = await self._request(
             "POST", "/v1/chat/completions", req.model_dump(exclude_none=True), timeout_ms=timeout_ms,
         )
@@ -144,16 +148,20 @@ class AsyncHttpClient:
         """POST /v1/chat/completions -- SSE streaming, yields content chunks."""
         import aiohttp
 
-        req = request.model_copy(update={"stream": True})
+        req = request.checked().model_copy(update={"stream": True})
         url = f"{self.base_url}/v1/chat/completions"
         data = json.dumps(req.model_dump(exclude_none=True)).encode()
 
         session = await self._transport._get_session()
         ct = aiohttp.ClientTimeout(total=self.timeout)
-        async with session.post(url, data=data, headers=self._headers(), timeout=ct) as resp:
-            if resp.status >= 400:
+        async with session.post(
+            url, data=data, headers=self._headers(), timeout=ct, allow_redirects=False,
+        ) as resp:
+            if resp.status >= 300:
                 body = await resp.read()
-                raise Exception(f"HTTP {resp.status}: {body.decode(errors='replace')}")
+                raise http_error_from_response(
+                    url, resp.status, resp.reason or "", resp.headers, body.decode(errors="replace"),
+                )
             buf = ""
             async for chunk in resp.content.iter_any():
                 buf += chunk.decode(errors="replace")
@@ -194,6 +202,9 @@ class AsyncHttpClient:
         filename: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         pii_policy: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        access_groups: Optional[List[str]] = None,
+        source_url: Optional[str] = None,
     ) -> RagUploadResponse:
         """POST /v1/upload -- ``pii_policy``: ``"redact"`` (server default) or ``"keep"``.
 
@@ -208,6 +219,17 @@ class AsyncHttpClient:
             body["filename"] = filename
         if pii_policy is not None:
             body["pii_policy"] = check_pii_policy(pii_policy)
+        metadata: dict[str, Any] = {}
+        checked_tags = check_tags(tags) if tags is not None else []
+        if checked_tags:
+            metadata["tags"] = checked_tags
+        checked_groups = check_access_groups(access_groups) if access_groups is not None else []
+        if checked_groups:
+            metadata["access_groups"] = checked_groups
+        if source_url and source_url.strip():
+            metadata["source_url"] = source_url
+        if metadata:
+            body["metadata"] = metadata
         data = await self._transport.execute(
             "POST", f"{self.base_url}/v1/upload", data=encode_text_upload(body),
             timeout_ms=timeout_ms,
@@ -221,6 +243,8 @@ class AsyncHttpClient:
         *,
         timeout_ms: Optional[int] = None,
         pii_policy: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        access_groups: Optional[List[str]] = None,
     ) -> UploadFileResponse:
         """POST /v1/upload-file -- ``pii_policy``: ``"redact"`` (server default) or ``"keep"``.
 
@@ -233,12 +257,12 @@ class AsyncHttpClient:
             fields["title"] = title
         if pii_policy is not None:
             fields["pii_policy"] = check_pii_policy(pii_policy)
-        # No `tags`: the server parsed the field, packed it, and read it back
-        # nowhere — only `title` and `source_url` ever reach a chunk. Sending
-        # it suggested documents were tagged for later filtering; they were
-        # not. `timeout_ms` is keyword-only so dropping the parameter cannot
-        # quietly slide a third positional argument into it.
-
+        checked_tags = check_tags(tags) if tags is not None else []
+        if checked_tags:
+            fields["tags"] = ",".join(checked_tags)
+        checked_groups = check_access_groups(access_groups) if access_groups is not None else []
+        if checked_groups:
+            fields["access_groups"] = ",".join(checked_groups)
         # Read and encoded off the event loop (up to 10 MB). The multipart
         # Content-Type goes with this request only: other requests of this
         # client keep sending JSON while the upload is in flight.
@@ -257,11 +281,21 @@ class AsyncHttpClient:
         debug: bool = False,
         quality_mode: Optional[str] = None,
         document_ids: Optional[List[str]] = None,
+        messages: Optional[List[Dict[str, str]]] = None,
+        filters: Optional[Dict[str, Any]] = None,
+        access: Optional[List[str]] = None,
     ) -> RagQueryResponse:
         """POST /v1/query -- as :meth:`HttpClient.rag_query`.
 
+        ``top_k`` is an upper limit: the service counts a value above 10 as 10.
         ``document_ids`` asks only these documents (at most 100); ``None``:
-        every document. ``audit.document_ids`` echoes them.
+        every document. ``audit.document_ids`` echoes them. ``messages`` is
+        the conversation before a follow-up ``query`` (see ``HttpClient.rag_query``);
+        ``audit.standalone_query`` shows the rewritten question. ``filters``
+        asks only the documents that match (see ``HttpClient.rag_query``);
+        ``audit.documents_matched`` says how many. ``tags`` on the uploads
+        are what ``filters.tags`` matches. ``access`` gives the groups of the
+        person asking (see ``HttpClient.rag_query``).
 
         Raises:
             ValidationError: If query is empty, top_k is out of range (1-100),
@@ -279,8 +313,42 @@ class AsyncHttpClient:
             body["quality_mode"] = quality_mode
         if document_ids is not None:
             body["document_ids"] = check_document_ids(document_ids)
+        if messages is not None:
+            checked = check_messages(messages)
+            if checked:
+                body["messages"] = checked
+        if filters is not None:
+            body["filters"] = check_filters(filters)
+        if access is not None:
+            body["access"] = check_access(access)
         data = await self._request("POST", "/v1/query", body, timeout_ms=timeout_ms)
         return RagQueryResponse.model_validate_json(data)
+
+    async def set_document_access(
+        self,
+        document_id: str,
+        groups: List[str],
+        timeout_ms: Optional[int] = None,
+    ) -> DocumentAccessResponse:
+        """PUT /v1/documents/{document_id}/access -- Replace the groups
+        allowed to read a document (live or in the trash).
+
+        Args:
+            document_id: The id an upload returned.
+            groups: At most 20 groups, of 128 characters, without a comma;
+                ``[]`` opens the document to every question. Compared in
+                lower case with spaces collapsed.
+
+        Raises:
+            ValidationError: If ``document_id`` is empty or ``groups`` breaks
+                the limits above (checked before anything is sent).
+        """
+        if not document_id.strip():
+            raise ValidationError("document_id cannot be empty", field="document_id")
+        body = {"groups": check_access_groups(groups)}
+        path = f"/v1/documents/{quote(document_id, safe='')}/access"
+        data = await self._request("PUT", path, body, timeout_ms=timeout_ms)
+        return DocumentAccessResponse.model_validate_json(data)
 
     async def orchestrate(self, prompt: str) -> OrchestratorResponse:
         """POST /v1/orchestrator/execute"""
@@ -298,8 +366,10 @@ class AsyncHttpClient:
         # No total budget: the stream lasts as long as the run. ``timeout``
         # bounds each wait for data instead.
         ct = aiohttp.ClientTimeout(total=None, sock_read=self.timeout)
-        async with session.post(url, data=data, headers=self._headers(), timeout=ct) as resp:
-            if resp.status >= 400:
+        async with session.post(
+            url, data=data, headers=self._headers(), timeout=ct, allow_redirects=False,
+        ) as resp:
+            if resp.status >= 300:
                 body = await resp.read()
                 raise http_error_from_response(
                     url, resp.status, resp.reason or "", resp.headers, body.decode(errors="replace"),
@@ -328,7 +398,8 @@ class AsyncHttpClient:
         """POST /v1/fact-check — Standalone hallucination guard.
 
         Async counterpart of ``HttpClient.fact_check``. ``source_context`` is
-        required (the server rejects a missing context with 400). Returns a
+        required (the server rejects a missing context, or one over 1 MiB,
+        with 400). Returns a
         typed verdict (``verified`` / ``weak`` / ``rejected``) and recommended
         ``action`` (``allow`` / ``review`` / ``block``). When ``query`` is
         provided, the response includes a ``relevance`` block decoupled from

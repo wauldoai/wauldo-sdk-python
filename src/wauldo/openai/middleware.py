@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 
 from .._auth import may_forward_tenant
+from ..http_pool import urlopen
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ def _post_external_run(
     the optional install set.
 
     The `tenant` header (`X-RapidAPI-User`) is a legacy override for
-    proxy credentials. Account-bound `wld_live_` keys omit it; the server
+    `tig_live_` credentials. Account-bound `wld_live_` keys omit it; the server
     derives their tenant from the verified key.
     """
     payload = {
@@ -179,7 +180,7 @@ def _post_external_run(
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -516,10 +517,10 @@ def with_verification(
             it can be dropped into Slack / a bug report / a PR comment
             without a follow-up call. Honours the per-tenant cap +
             30-day TTL (free tier) — see `/docs#shareable-runs`.
-        tenant: RapidAPI tenant id. Required when the upstream Wauldo
-            instance has `RAPIDAPI_SECRET` set (production deployments).
-            Self-host installs without RapidAPI proxying can leave it
-            unset.
+        tenant: Tenant the run is recorded under, for a legacy `tig_live_`
+            key allowed to name several. Leave it unset otherwise: it is
+            never sent with a `wld_live_` key, whose account the server
+            reads from the key.
     """
     if not wauldo_api_key:
         raise ValueError("wauldo_api_key is required")

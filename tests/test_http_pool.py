@@ -19,14 +19,22 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 
 from wauldo import http_pool
 from wauldo.agents import AgentsClient
+from wauldo.async_client import AsyncHttpClient
 from wauldo.exceptions import ServerError, WauldoError
+from wauldo.history import HistoryClient
+from wauldo.http_client import HttpClient
 from wauldo.http_pool import ConnectionPool
 from wauldo.http_transport import HttpTransport
+from wauldo.http_types import ChatRequest
+from wauldo.memory import MemoryClient
+from wauldo.openai.middleware import _post_external_run
+from wauldo.workflows import WorkflowsClient
 
 Reply = tuple[int, dict[str, str], bytes]
 
@@ -110,7 +118,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Server]:
             monkeypatch.delenv(name)
     # urlopen keeps the opener (and the proxies) of its first call: start afresh.
     monkeypatch.setattr(urllib.request, "_opener", None)
-    http_pool._error_opener.cache_clear()
+    http_pool._opener.cache_clear()
     srv = _Server()
     threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
     yield srv
@@ -290,9 +298,76 @@ def test_http_pool_http_error_mapped_and_connection_kept(
     assert server.connections == 1
 
 
-def test_http_pool_redirect_followed(server: _Server, transport: HttpTransport) -> None:
-    server.routes["/old"] = [(302, {"Location": "/new"}, b"")]
-    assert _path(transport.execute("GET", server.url("/old"))) == "/new"
+def _http(url: str) -> HttpClient:
+    return HttpClient(base_url=url, api_key="k", timeout=5)
+
+
+_CHAT = ChatRequest.quick("m", "hi")
+
+
+async def _async_call(url: str, call: Callable[[AsyncHttpClient], Any]) -> None:
+    async with AsyncHttpClient(base_url=url, api_key="k", timeout=5) as client:
+        result = call(client)
+        if hasattr(result, "__aiter__"):
+            async for _ in result:
+                pass
+        else:
+            await result
+
+
+def _run_async(call: Callable[[AsyncHttpClient], Any]) -> Callable[[str], None]:
+    def run(url: str) -> None:
+        pytest.importorskip("aiohttp")
+        asyncio.run(_async_call(url, call))
+
+    return run
+
+
+#: Every way a request leaves this package, with the path it asks for.
+_SENDERS: dict[str, tuple[str, Callable[[str], Any]]] = {
+    "pool": ("/v1/models", lambda url: _http(url).list_models()),
+    "chat_stream": ("/v1/chat/completions", lambda url: list(_http(url).chat_stream(_CHAT))),
+    "orchestrate_parallel": (
+        "/v1/orchestrator/parallel", lambda url: _http(url).orchestrate_parallel("p"),
+    ),
+    "agents": ("/v1/tasks/t", lambda url: AgentsClient(url, "k").get_task("t")),
+    "agents_stream": ("/v1/tasks/t/stream", lambda url: AgentsClient(url, "k")._open_stream("t")),
+    "memory": ("/v1/memory/n/k", lambda url: MemoryClient(url, "k").get("n", "k")),
+    "workflows": ("/v1/workflows", lambda url: WorkflowsClient(url, "k").list()),
+    "history": ("/v1/history", lambda url: HistoryClient(url, "k").export("csv")),
+    "openai": (
+        "/v1/external-runs",
+        lambda url: _post_external_run(
+            base_url=url, api_key="k", prompt="p", answer="a", mode="lexical",
+            timeout=5, share=False,
+        ),
+    ),
+    "async": ("/v1/models", _run_async(lambda c: c.list_models())),
+    "async_chat_stream": ("/v1/chat/completions", _run_async(lambda c: c.chat_stream(_CHAT))),
+    "async_orchestrate_parallel": (
+        "/v1/orchestrator/parallel", _run_async(lambda c: c.orchestrate_parallel("p")),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", _SENDERS)
+def test_http_pool_redirect_target_receives_nothing(server: _Server, name: str) -> None:
+    path, send = _SENDERS[name]
+    redirect: Reply = (302, {"Location": server.url("/elsewhere")}, b"")
+    server.routes = {path: [redirect], f"{path}?format=csv": [redirect]}
+    with pytest.raises((ServerError, HTTPError), match="302"):
+        send(server.url())
+    assert len(server.requests) == 1
+
+
+def test_http_pool_redirect_from_a_proxied_request_not_followed(
+    server: _Server, transport: HttpTransport, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("http_proxy", server.url())
+    server.routes["http://wauldo.invalid/a"] = [(302, {"Location": "/elsewhere"}, b"")]
+    with pytest.raises(ServerError, match="302"):
+        transport.execute("GET", "http://wauldo.invalid/a")
+    assert len(server.requests) == 1
 
 
 def test_http_pool_threads_get_their_own_responses(

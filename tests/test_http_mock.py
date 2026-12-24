@@ -252,6 +252,32 @@ def test_rag_query_sends_document_ids_and_reads_the_echo(mock_urlopen: MagicMock
     sent = json.loads(mock_urlopen.call_args[0][0].data)
     assert sent["document_ids"] == ["t::a"]
     assert resp.audit is not None and resp.audit.document_ids == ["t::a"]
+    # A server that predates the reading fields says nothing about it.
+    assert resp.audit.degraded is None and resp.audit.reading_method is None
+
+
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_rag_query_reads_a_degraded_reading_even_with_an_unknown_reason(
+    mock_urlopen: MagicMock,
+) -> None:
+    audit = {
+        "confidence": 0.4, "retrieval_path": "hybrid", "sources_evaluated": 1,
+        "sources_used": 1, "best_score": 0.4, "grounded": True,
+        "confidence_label": "low", "model": "m", "latency_ms": 5,
+        "reading_method": "passage_score", "degraded": True,
+        "degradation_reason": "a_reason_from_a_newer_server",
+        "sources_conflicts": [{"statement": "s", "evidence": "e", "conflicting_evidence": "c"}],
+    }
+    mock_urlopen.return_value = _mock_urlopen_response(
+        {"answer": "a", "sources": [], "audit": audit}
+    )
+    resp = HttpClient(base_url="http://fake:3000", max_retries=1).rag_query("q")
+    assert resp.audit is not None
+    assert resp.audit.reading_method == "passage_score"
+    assert resp.audit.degraded is True
+    assert resp.audit.degradation_reason == "a_reason_from_a_newer_server"
+    assert resp.audit.sources_conflicts is not None
+    assert resp.audit.sources_conflicts[0].conflicting_evidence == "c"
 
 
 @pytest.mark.parametrize("ids", [[], "t::a", [object()], [f"t::{i}" for i in range(101)]])
@@ -277,6 +303,128 @@ def test_async_rag_query_bad_document_ids_are_refused_before_sending() -> None:
     client = AsyncHttpClient(base_url="http://127.0.0.1:9")
     with pytest.raises(ValidationError):
         asyncio.run(client.rag_query("q", document_ids=[]))
+
+
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_rag_query_sends_messages_and_reads_the_rewrite(mock_urlopen: MagicMock) -> None:
+    audit = {
+        "confidence": 0.9, "retrieval_path": "hybrid", "sources_evaluated": 1,
+        "sources_used": 1, "best_score": 0.9, "grounded": True,
+        "confidence_label": "high", "model": "m", "latency_ms": 5,
+        "standalone_query": "How much is the Pro plan?",
+    }
+    mock_urlopen.return_value = _mock_urlopen_response(
+        {"answer": "a", "sources": [], "audit": audit}
+    )
+    client = HttpClient(base_url="http://fake:3000", max_retries=1)
+    history = [
+        {"role": "user", "content": "How much is Starter?"},
+        {"role": "assistant", "content": "9 euros."},
+    ]
+    resp = client.rag_query("And Pro?", messages=history)
+    sent = json.loads(mock_urlopen.call_args[0][0].data)
+    assert sent["messages"] == history
+    assert resp.audit is not None and resp.audit.standalone_query == "How much is the Pro plan?"
+
+
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_rag_query_sends_filters_and_reads_the_match_count(mock_urlopen: MagicMock) -> None:
+    import datetime as dt
+
+    audit = {
+        "confidence": 0.9, "retrieval_path": "hybrid", "sources_evaluated": 1,
+        "sources_used": 1, "best_score": 0.9, "grounded": True,
+        "confidence_label": "high", "model": "m", "latency_ms": 5,
+        "documents_matched": 2,
+    }
+    mock_urlopen.return_value = _mock_urlopen_response(
+        {"answer": "a", "sources": [], "audit": audit}
+    )
+    client = HttpClient(base_url="http://fake:3000", max_retries=1)
+    resp = client.rag_query(
+        "q",
+        filters={"tags": ["RH"], "indexed_from": dt.date(2026, 12, 1),
+                 "indexed_before": dt.datetime(2026, 12, 20, 10, 0)},
+    )
+    sent = json.loads(mock_urlopen.call_args[0][0].data)
+    assert sent["filters"] == {
+        "tags": ["RH"],
+        "indexed_from": "2026-12-01",
+        "indexed_before": "2026-12-20T10:00:00+00:00",
+    }
+    assert resp.audit is not None and resp.audit.documents_matched == 2
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [["rh"], {}, {"tag": ["rh"]}, {"tags": []}, {"tags": ["a,b"]}, {"indexed_from": 3}],
+)
+def test_rag_query_bad_filters_are_refused_before_sending(filters: object) -> None:
+    from wauldo.mock_client import MockHttpClient
+
+    with pytest.raises(ValidationError):
+        HttpClient(base_url="http://127.0.0.1:9", max_retries=1).rag_query(
+            "q", filters=filters  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValidationError):
+        MockHttpClient().rag_query("q", filters=filters)  # type: ignore[arg-type]
+
+
+def test_check_tags_counts_a_tag_after_nfc() -> None:
+    from wauldo.rag_filters import check_tags
+
+    # 40 accented letters, decomposed: 80 code points, 40 once composed.
+    decomposed = "e\u0301" * 40
+    assert check_tags([decomposed]) == [decomposed]
+    with pytest.raises(ValidationError):
+        check_tags(["é" * 65])
+
+
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_rag_upload_sends_tags_in_metadata(mock_urlopen: MagicMock) -> None:
+    mock_urlopen.return_value = _mock_urlopen_response({"document_id": "d", "chunks_count": 1})
+    client = HttpClient(base_url="http://fake:3000", max_retries=1)
+    client.rag_upload("text", tags=["rh"])
+    assert json.loads(mock_urlopen.call_args[0][0].data)["metadata"] == {"tags": ["rh"]}
+    client.rag_upload("text", tags=[])
+    assert "metadata" not in json.loads(mock_urlopen.call_args[0][0].data)
+
+
+@patch("wauldo.http_pool.ConnectionPool.urlopen")
+def test_rag_query_leaves_an_empty_conversation_out(mock_urlopen: MagicMock) -> None:
+    mock_urlopen.return_value = _mock_urlopen_response({"answer": "a", "sources": []})
+    HttpClient(base_url="http://fake:3000", max_retries=1).rag_query("q", messages=[])
+    assert "messages" not in json.loads(mock_urlopen.call_args[0][0].data)
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        "hi",
+        {"role": "user", "content": "hi"},
+        [{"role": "system", "content": "hi"}],
+        [{"role": "user"}],
+        [{"role": "user", "content": "x" * 4_001}],
+        [{"role": "user", "content": "hi"}] * 21,
+    ],
+)
+def test_rag_query_bad_messages_are_refused_before_sending(messages: object) -> None:
+    client = HttpClient(base_url="http://127.0.0.1:9", max_retries=1)
+    with pytest.raises(ValidationError):
+        client.rag_query("q", messages=messages)  # type: ignore[arg-type]
+
+
+def test_mock_and_async_rag_query_check_messages_as_the_client_does() -> None:
+    import asyncio
+
+    from wauldo.async_client import AsyncHttpClient
+    from wauldo.mock_client import MockHttpClient
+
+    bad = [{"role": "bot", "content": "hi"}]
+    with pytest.raises(ValidationError):
+        MockHttpClient().rag_query("q", messages=bad)
+    with pytest.raises(ValidationError):
+        asyncio.run(AsyncHttpClient(base_url="http://127.0.0.1:9").rag_query("q", messages=bad))
 
 
 # ---------------------------------------------------------------------------

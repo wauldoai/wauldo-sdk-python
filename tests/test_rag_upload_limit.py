@@ -92,3 +92,11 @@ def test_async_rag_upload_limit_counts_encoded_bytes_at_the_boundary(monkeypatch
     with pytest.raises(ValidationError, match="10 MB limit once encoded"):
         asyncio.run(client.rag_upload("中" * 4_000_000))
     assert len(rec.sent) == 1
+
+
+def test_async_rag_upload_sends_the_source_of_the_text(monkeypatch):
+    client, rec = _async_client(monkeypatch)
+    asyncio.run(client.rag_upload("text", source_url="https://example.com/refunds"))
+    asyncio.run(client.rag_upload("text", source_url="  "))
+    sent = [json.loads(body).get("metadata") for body in rec.sent]
+    assert sent == [{"source_url": "https://example.com/refunds"}, None]

@@ -39,6 +39,7 @@ from typing import Any, Dict, Iterator, Optional
 
 from ._auth import may_forward_tenant
 from .exceptions import http_error_from_response
+from .http_pool import urlopen
 
 #: Max bytes the client will accept from a single response. Protects against
 #: hostile or misbehaving servers that try to stream gigabytes. Mirrors
@@ -96,7 +97,7 @@ class HistoryClient:
         url = f"{self.base_url}{path}"
         req = urllib.request.Request(url=url, headers=self._headers(), method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urlopen(req, timeout=self.timeout) as resp:
                 if resp.status == 204:
                     return b""
                 return _bounded_read(resp)
@@ -137,6 +138,11 @@ class HistoryClient:
         configured (a self-hosted server can run without one);
         ``items=[]`` with ``enabled=true`` means the window is empty for
         this tenant.
+
+        An item's ``cost_micro_usd`` is what the run's model calls cost, in
+        millionths of a dollar. Read it with ``cost_known``: when it is
+        ``False``, or absent (a server that predates the field), the amount
+        is a minimum, and 0 does not mean the run was free.
 
         Pass ``cursor`` from a previous response's ``next_cursor`` to
         paginate. Filters compose with AND.

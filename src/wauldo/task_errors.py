@@ -24,13 +24,21 @@ class TaskErrorCode(str):
     INVALID_AGENT_CONFIG = "invalid_agent_config"
     #: The request is too large for the model. Shorten the prompt or use fewer or smaller documents.
     INPUT_TOO_LARGE = "input_too_large"
+    #: The model provider's content filter refused the request. Rephrase it: the same request
+    #: is refused again. The request still counts against your quota.
+    INPUT_REFUSED = "input_refused"
     #: The model service is saturated. Retry in a few minutes.
     RATE_LIMITED = "rate_limited"
     #: The run did not finish within its time limit. Retry, or simplify the request.
     TIMEOUT = "timeout"
     #: The model service is temporarily unavailable. Retry later.
     MODEL_UNAVAILABLE = "model_unavailable"
-    #: The run failed for another reason. Retry later.
+    #: Your documents could not be read, so no answer was given. Retry later: the request does
+    #: not count against your quota.
+    SOURCES_UNAVAILABLE = "sources_unavailable"
+    #: The run failed for another reason. Retry in a few minutes; if it keeps failing,
+    #: contact support with the run's id: the task id, the workflow execution id, or the
+    #: X-Trace-Id of the request that ran it.
     RUN_FAILED = "run_failed"
 
 
@@ -40,9 +48,11 @@ TASK_ERROR_CODES = frozenset(
         TaskErrorCode.INVALID_PRESET,
         TaskErrorCode.INVALID_AGENT_CONFIG,
         TaskErrorCode.INPUT_TOO_LARGE,
+        TaskErrorCode.INPUT_REFUSED,
         TaskErrorCode.RATE_LIMITED,
         TaskErrorCode.TIMEOUT,
         TaskErrorCode.MODEL_UNAVAILABLE,
+        TaskErrorCode.SOURCES_UNAVAILABLE,
         TaskErrorCode.RUN_FAILED,
     }
 )

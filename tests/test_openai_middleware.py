@@ -4,7 +4,7 @@ We mock both halves :
 - the OpenAI client (via a tiny in-memory stub that mimics
   `client.chat.completions.create`) — keeps the test offline.
 - the upstream Wauldo `/v1/fact-check` endpoint (via
-  `unittest.mock.patch` on `urllib.request.urlopen`).
+  `unittest.mock.patch` on the `urlopen` it imports).
 
 Coverage :
 - happy path : verdict attached to a sync completion
@@ -136,7 +136,7 @@ def test_sync_happy_path_attaches_verdict():
         "claims": [{"text": "Paris is the capital", "supported": True}],
     }
     verified = with_verification(client, wauldo_api_key="tig_live_x")
-    with patch("urllib.request.urlopen", new=fake_urlopen(payload)):
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)):
         resp = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "Capital of France?"}],
@@ -158,7 +158,7 @@ def test_sync_failure_is_fail_open():
         raise OSError("connection refused")
 
     verified = with_verification(client, wauldo_api_key="tig_live_x")
-    with patch("urllib.request.urlopen", side_effect=boom):
+    with patch("wauldo.openai.middleware.urlopen", side_effect=boom):
         resp = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "x"}],
@@ -180,7 +180,7 @@ def test_sync_failure_raise_on_error():
     verified = with_verification(
         client, wauldo_api_key="tig_live_x", raise_on_error=True
     )
-    with patch("urllib.request.urlopen", side_effect=boom):
+    with patch("wauldo.openai.middleware.urlopen", side_effect=boom):
         with pytest.raises(WauldoVerificationError, match="upstream 500"):
             verified.chat.completions.create(
                 model="gpt-4o",
@@ -249,7 +249,7 @@ def test_sync_streaming_buffers_and_attaches_verdict_after_loop():
         "claims": [{"text": "Paris is the capital", "supported": True}],
     }
     verified = with_verification(client, wauldo_api_key="tig_live_x")
-    with patch("urllib.request.urlopen", new=fake_urlopen(payload)):
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)):
         stream = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "Capital of France?"}],
@@ -273,7 +273,7 @@ def test_sync_streaming_break_early_leaves_wauldo_none():
     client = make_sync_streaming_client(chunks)
     payload = {"verdict": "SAFE", "support_score": 1.0, "halluc_rate": 0, "claims": []}
     verified = with_verification(client, wauldo_api_key="tig_live_x")
-    with patch("urllib.request.urlopen", new=fake_urlopen(payload)) as _fake:
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)) as _fake:
         stream = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "x"}],
@@ -324,7 +324,7 @@ def test_sync_streaming_passthrough_attribute_access():
     )
     verified = with_verification(client, wauldo_api_key="tig_live_x")
     payload = {"verdict": "SAFE", "support_score": 1.0, "halluc_rate": 0, "claims": []}
-    with patch("urllib.request.urlopen", new=fake_urlopen(payload)):
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)):
         stream = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "x"}],
@@ -358,7 +358,7 @@ def test_auto_share_populates_share_url():
         auto_share=True,
         tenant="my_tenant",
     )
-    with patch("urllib.request.urlopen", new=fake_urlopen(payload)):
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)):
         resp = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "Capital of France?"}],
@@ -381,7 +381,7 @@ def test_no_auto_share_leaves_share_url_none():
         # Note : no `share` field in this payload — the typical case.
     }
     verified = with_verification(client, wauldo_api_key="tig_live_x")
-    with patch("urllib.request.urlopen", new=fake_urlopen(payload)):
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)):
         resp = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "x"}],
@@ -406,7 +406,7 @@ def test_async_streaming_buffers_and_attaches_verdict():
     verified = with_verification(client, wauldo_api_key="tig_live_x")
 
     async def consume():
-        with patch("urllib.request.urlopen", new=fake_urlopen(payload)):
+        with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)):
             stream = await verified.chat.completions.create(
                 model="gpt-4o",
                 messages=[{"role": "user", "content": "Capital of Germany?"}],
@@ -461,7 +461,7 @@ def test_async_detection_returns_async_proxy():
         "claims": [{"text": "x", "supported": True}],
     }
     verified = with_verification(client, wauldo_api_key="tig_live_x")
-    with patch("urllib.request.urlopen", new=fake_urlopen(payload)):
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen(payload)):
         coro = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "x"}],
@@ -477,7 +477,7 @@ def test_unknown_response_shape_marks_error():
     """
     client = make_sync_client()
     verified = with_verification(client, wauldo_api_key="tig_live_x")
-    with patch("urllib.request.urlopen", new=fake_urlopen("oops, html error page")):
+    with patch("wauldo.openai.middleware.urlopen", new=fake_urlopen("oops, html error page")):
         resp = verified.chat.completions.create(
             model="gpt-4o",
             messages=[{"role": "user", "content": "x"}],
